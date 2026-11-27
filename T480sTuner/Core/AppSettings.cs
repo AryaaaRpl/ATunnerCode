@@ -9,6 +9,7 @@ namespace T480sTuner.Core
         public bool AutoCleanEnabled { get; set; }
         public int AutoCleanIntervalMinutes { get; set; }
         public int AutoCleanThresholdPercent { get; set; }
+        public bool SafeAutoCleanSsdMode { get; set; }
         public bool NotifyOnAutoClean { get; set; }
         public bool NotifyOnManualClean { get; set; }
         public bool UseModernToast { get; set; }
@@ -23,6 +24,7 @@ namespace T480sTuner.Core
             AutoCleanEnabled = true;
             AutoCleanIntervalMinutes = 5;
             AutoCleanThresholdPercent = 75;
+            SafeAutoCleanSsdMode = true;
             NotifyOnAutoClean = true;
             NotifyOnManualClean = true;
             UseModernToast = true;

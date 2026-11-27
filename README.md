@@ -41,6 +41,23 @@ Output akan dihasilkan di `ATunnerCode.exe` (dengan manifest Administrator/UAC d
 
 ---
 
+## Transparansi Sistem, Hak Akses & Batasan Teknis
+
+ATunnerCode dirancang dengan prinsip transparansi penuh agar pengguna dan penguji memahami cara kerjanya:
+
+- **Mengapa Meminta Izin Administrator (`UAC`):**
+  1. Memanggil `NtSetSystemInformation` dan mengaktifkan privilege memori (`SeProfileSingleProcessPrivilege`, `SeIncreaseQuotaPrivilege`, `SeDebugPrivilege`) untuk membersihkan cache RAM Windows.
+  2. Membaca/mengatur skema daya (`powercfg` / `PowerSchemes` Registry), menonaktifkan service opsional (`DiagTrack`, `SysMain`), dan membaca metrik kesehatan SSD (`MSFT_StorageReliabilityCounter`).
+- **Apa yang TIDAK Dilakukan Aplikasi:**
+  - Tidak memasang driver kernel Ring-0 pihak ketiga secara diam-diam.
+  - Tidak mengirim data telemetri, tidak ada keylogger, dan tidak ada pengambilan layar.
+  - Seluruh pengaturan sistem dan jaringan dapat dikembalikan 1-klik lewat tombol **Kembalikan ke Default Windows**.
+- **Batasan Sensor Suhu & Voltase (Hasil Inspeksi `HWMonitor.exe`):**
+  - Aplikasi pemantau hardware seperti CPUID HWMonitor menggunakan driver kernel Ring-0 (`CreateServiceW` + `DeviceIoControl` + `SetThreadAffinityMask`) untuk membaca MSR suhu per-core dan voltase VID langsung dari CPU.
+  - Karena ATunnerCode menjaga keamanan tanpa memasang driver kernel sendiri, pemantauan termal menggunakan metode native berlapis: **Windows Event Log `Kernel-Processor-Power` (Event ID 37)**, **Context-Aware Clock-Drop Detector** (hanya aktif saat AC & bukan mode Hemat Baterai), serta **ACPI Thermal Zone** bila diekspos oleh BIOS.
+
+---
+
 ## Rencana Pengembangan Selanjutnya
 
 Lihat [ROADMAP.md](ROADMAP.md) untuk rancangan lengkap fase berikutnya:

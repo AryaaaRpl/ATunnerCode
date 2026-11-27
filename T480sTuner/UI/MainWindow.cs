@@ -23,6 +23,7 @@ namespace T480sTuner.UI
         private readonly PowerTuner _powerTuner = new PowerTuner();
         private readonly ThrottleStopHelper _throttleStop = new ThrottleStopHelper();
         private readonly CpuMonitor _cpuMonitor = new CpuMonitor();
+        private readonly HardwareHealthEngine _healthEngine = new HardwareHealthEngine();
         private readonly AppSettings _settings;
         private readonly HardwareProfile _hardware;
 
@@ -96,6 +97,7 @@ namespace T480sTuner.UI
         private CheckBox _chkModifiedFile;
         private CheckBox _chkRegistryCache;
         private CheckBox _chkAutoClean;
+        private CheckBox _chkSafeAutoClean;
         private TextBox _txtInterval;
         private TextBox _txtThreshold;
         private TextBox _txtExclusions;
@@ -133,6 +135,15 @@ namespace T480sTuner.UI
         private CheckBox _chkTcpNagle;
         private CheckBox _chkGameMode;
 
+        // Health & Transparency Controls
+        private TextBlock _txtHealthScore;
+        private TextBlock _txtHealthAdvice;
+        private TextBlock _txtBattHealth;
+        private TextBlock _txtSsdHealth;
+        private TextBlock _txtThermalHealth;
+        private TextBlock _txtOsHealth;
+        private StackPanel _serviceAuditPanel;
+
         // Activity Log
         private TextBox _txtLog;
 
@@ -151,6 +162,7 @@ namespace T480sTuner.UI
             SetupTray();
             StartMonitor();
             SwitchPage(0);
+            RefreshHealthReportAsync(false);
 
             Log(string.Format("ATunnerCode aktif. Terdeteksi: {0} {1} | {2} ({3}C/{4}T) | {5} | RAM {6:0.0} GB {7} MHz.",
                 _hardware.Manufacturer, _hardware.Model, _hardware.CpuName,
@@ -231,6 +243,7 @@ namespace T480sTuner.UI
             _pages.Add(BuildCpuGpuPage());
             _pages.Add(BuildThrottleStopPage());
             _pages.Add(BuildTweaksPage());
+            _pages.Add(BuildHealthPage());
 
             foreach (var p in _pages)
             {
@@ -527,6 +540,7 @@ namespace T480sTuner.UI
             navList.Children.Add(CreateNavItem(2, UiIcons.Cpu, "CPU & UHD 620", "Frekuensi, suhu & layar"));
             navList.Children.Add(CreateNavItem(3, UiIcons.Bolt, "TDP, PL1/PL2 & OC", "ThrottleStop 9.6 & Boost"));
             navList.Children.Add(CreateNavItem(4, UiIcons.Sliders, "Optimasi Sistem", "Service & latensi net"));
+            navList.Children.Add(CreateNavItem(5, UiIcons.Shield, "Kesehatan & Audit", "Baterai, SSD & transparansi"));
 
             dock.Children.Add(navList);
             outer.Child = dock;
@@ -1203,7 +1217,11 @@ namespace T480sTuner.UI
 
             _chkAutoClean = CreateToggleRow(autoStack,
                 "Aktifkan Pembersihan Otomatis",
-                "Berjalan diam-diam di background dan membersihkan RAM otomatis saat pemakaian melewati batas ambang.",
+                "Berjalan diam-diam di background dan membersihkan RAM otomatis saat pemakaian melewati batas ambang.");
+
+            _chkSafeAutoClean = CreateToggleRow(autoStack,
+                "Mode Aman SSD & Anti-Stutter (Disarankan)",
+                "Saat Auto-Clean di bawah 85% RAM, hanya bersihkan cache (Standby/Modified/Combined) tanpa memangkas WorkingSet agar SSD awet & bebas stutter.",
                 true);
 
             var rowInt = new Grid { Margin = new Thickness(0, 10, 0, 10) };
@@ -1667,6 +1685,191 @@ namespace T480sTuner.UI
             return stack;
         }
 
+        // ==================== PAGE 6: HEALTH & TRANSPARENCY ====================
+        private UIElement BuildHealthPage()
+        {
+            var stack = new StackPanel();
+            stack.Children.Add(CreatePageHeader(
+                "Kesehatan Perangkat Keras & Transparansi Sistem",
+                "Pemantauan berbasis kondisi nyata (Baterai, SSD, Throttling Event ID 37, & Kebersihan OS) tanpa memasang driver kernel Ring-0 pihak ketiga."));
+
+            // Health Score Banner
+            var scoreCard = new Border
+            {
+                Background = ModernTheme.BgCard,
+                BorderBrush = ModernTheme.BorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(18, 16, 18, 16),
+                Margin = new Thickness(0, 0, 0, 16)
+            };
+            var sg = new Grid();
+            sg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(110) });
+            sg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            sg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            _txtHealthScore = new TextBlock
+            {
+                Text = "--/100",
+                FontSize = 26,
+                FontWeight = FontWeights.Bold,
+                Foreground = ModernTheme.AccentGreen,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(_txtHealthScore, 0);
+
+            var advStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 16, 0) };
+            advStack.Children.Add(new TextBlock { Text = "Laptop Health Score & Saran Perawatan", FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.TextPrimary });
+            _txtHealthAdvice = new TextBlock { Text = "Memindai kesehatan sistem...", FontSize = 12, Foreground = ModernTheme.TextSecondary, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
+            advStack.Children.Add(_txtHealthAdvice);
+            Grid.SetColumn(advStack, 1);
+
+            var btnScan = CreateButton("Pindai Ulang", ModernTheme.AccentBlue, ModernTheme.AccentBlue);
+            btnScan.VerticalAlignment = VerticalAlignment.Center;
+            btnScan.Click += delegate { RefreshHealthReportAsync(true); };
+            Grid.SetColumn(btnScan, 2);
+
+            sg.Children.Add(_txtHealthScore);
+            sg.Children.Add(advStack);
+            sg.Children.Add(btnScan);
+            scoreCard.Child = sg;
+            stack.Children.Add(scoreCard);
+
+            // 2x2 Sensor Cards
+            var grid = new UniformGrid { Columns = 2, Margin = new Thickness(0, 0, 0, 16) };
+
+            _txtBattHealth = new TextBlock { Text = "Memuat...", FontSize = 12, Foreground = ModernTheme.TextSecondary, TextWrapping = TextWrapping.Wrap, LineHeight = 18 };
+            grid.Children.Add(CreateHealthCard("Kesehatan Baterai (BatteryReport)", _txtBattHealth, new Thickness(0, 0, 8, 12)));
+
+            _txtSsdHealth = new TextBlock { Text = "Memuat...", FontSize = 12, Foreground = ModernTheme.TextSecondary, TextWrapping = TextWrapping.Wrap, LineHeight = 18 };
+            grid.Children.Add(CreateHealthCard("Kesehatan & Ruang SSD (SMART)", _txtSsdHealth, new Thickness(8, 0, 0, 12)));
+
+            _txtThermalHealth = new TextBlock { Text = "Memuat...", FontSize = 12, Foreground = ModernTheme.TextSecondary, TextWrapping = TextWrapping.Wrap, LineHeight = 18 };
+            grid.Children.Add(CreateHealthCard("Termal & Throttling (Context-Aware)", _txtThermalHealth, new Thickness(0, 0, 8, 0)));
+
+            var osCard = CreateHealthCard("Kebersihan OS & Sampah Temp", _txtOsHealth = new TextBlock { Text = "Memuat...", FontSize = 12, Foreground = ModernTheme.TextSecondary, TextWrapping = TextWrapping.Wrap, LineHeight = 18 }, new Thickness(8, 0, 0, 0));
+            var btnCleanTemp = CreateButton("Bersihkan Sampah Temp", ModernTheme.AccentRed, ModernTheme.AccentRed);
+            btnCleanTemp.HorizontalAlignment = HorizontalAlignment.Left;
+            btnCleanTemp.Margin = new Thickness(0, 10, 0, 0);
+            btnCleanTemp.Click += delegate
+            {
+                RunBackgroundTask("Membersihkan folder %TEMP% & Windows\\Temp...", ModernTheme.AccentRed, delegate(Action<int, string> report)
+                {
+                    report(45, "Menghapus file sementara yang tidak terkunci...");
+                    double freed = HardwareHealthEngine.CleanTempFolders();
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        Log(string.Format("Pembersihan folder Temp selesai: {0:0.0} MB dibebaskan.", freed));
+                        RefreshHealthReportAsync(false);
+                    }));
+                    return string.Format("Sampah Temp dibersihkan: {0:0.0} MB!", freed);
+                });
+            };
+            ((StackPanel)osCard.Child).Children.Add(btnCleanTemp);
+            grid.Children.Add(osCard);
+
+            stack.Children.Add(grid);
+
+            // Service Transparency Audit Card
+            var auditCard = CreateGroupCard("Transparansi Service & Akses Sistem");
+            _serviceAuditPanel = (StackPanel)auditCard.Child;
+            _serviceAuditPanel.Children.Add(new TextBlock
+            {
+                Text = "ATunnerCode tidak memasang driver kernel Ring-0 tersembunyi dan tidak mengirim data keluar. Berikut status nyata service & modul yang dikelola:",
+                FontSize = 12,
+                Foreground = ModernTheme.TextSecondary,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 10)
+            });
+            stack.Children.Add(auditCard);
+
+            return stack;
+        }
+
+        private Border CreateHealthCard(string title, TextBlock body, Thickness margin)
+        {
+            var card = new Border
+            {
+                Background = ModernTheme.BgCard,
+                BorderBrush = ModernTheme.BorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(16),
+                Margin = margin
+            };
+            var st = new StackPanel();
+            st.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontSize = 13.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.TextPrimary,
+                Margin = new Thickness(0, 0, 0, 8)
+            });
+            st.Children.Add(body);
+            card.Child = st;
+            return card;
+        }
+
+        private void RefreshHealthReportAsync(bool showProgress)
+        {
+            Action<Action<int, string>> runScan = delegate(Action<int, string> report)
+            {
+                if (report != null) report(35, "Memeriksa baterai, SMART SSD, Event ID 37 & OS...");
+                var rep = _healthEngine.CollectReport(_throttleStop.IsAvailable);
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    _txtHealthScore.Text = rep.Score + "/100";
+                    _txtHealthScore.Foreground = rep.Score >= 85
+                        ? ModernTheme.AccentGreen
+                        : (rep.Score >= 65 ? ModernTheme.AccentAmber : ModernTheme.AccentRed);
+                    _txtHealthAdvice.Text = string.Join(Environment.NewLine, rep.Recommendations);
+
+                    _txtBattHealth.Text = rep.DesignCapacityMwh > 0
+                        ? string.Format("ID: {0}\nKapasitas: {1:N0} / {2:N0} mWh\nWear Level: {3:0.0}%  •  Siklus: {4}x",
+                            rep.BatteryId, rep.FullChargeCapacityMwh, rep.DesignCapacityMwh, rep.BatteryWearPct, rep.CycleCount)
+                        : "Data baterai tidak terdeteksi.";
+
+                    string smartLine = rep.SsdSmartSupported
+                        ? string.Format("Suhu SSD: {0}°C  •  Wear: {1}%\nJam Nyala: {2:N0} jam", rep.SsdTempC, rep.SsdWearPct, rep.SsdPowerOnHours)
+                        : "SMART SSD: Tidak didukung controller / butuh Admin.";
+                    _txtSsdHealth.Text = string.Format("Drive Sistem: {0:0.0} GB bebas dari {1:0.0} GB ({2:0.0}%)\n{3}",
+                        rep.SystemDriveFreeGb, rep.SystemDriveTotalGb, rep.SystemDriveFreePct, smartLine);
+
+                    string acpiLine = rep.AcpiTempC.HasValue ? string.Format("{0:0.0}°C (ACPI)", rep.AcpiTempC.Value) : "Tidak diekspos BIOS";
+                    _txtThermalHealth.Text = string.Format("Event ID 37 (7 hari): {0}x\nThrottling AC (sesi ini): {1}x\nSuhu ACPI: {2}\n(Suhu per-core & VID butuh driver Ring-0 seperti HWMonitor)",
+                        rep.ThrottleEvents7Days, rep.ContextThrottleCount, acpiLine);
+
+                    _txtOsHealth.Text = string.Format("Uptime Windows: {0:0.0} hari\nSampah Temp: {1:0.0} MB\nPending Reboot Update: {2}",
+                        rep.UptimeDays, rep.TempJunkMb, rep.RebootRequired ? "Ya (Perlu Restart)" : "Tidak");
+
+                    while (_serviceAuditPanel.Children.Count > 2)
+                        _serviceAuditPanel.Children.RemoveAt(2);
+
+                    foreach (var kv in rep.ServiceAudit)
+                    {
+                        var row = new Grid { Margin = new Thickness(0, 4, 0, 4) };
+                        row.Children.Add(new TextBlock { Text = kv.Key, FontSize = 12, Foreground = ModernTheme.TextPrimary, HorizontalAlignment = HorizontalAlignment.Left });
+                        row.Children.Add(new TextBlock { Text = kv.Value, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.AccentBlue, HorizontalAlignment = HorizontalAlignment.Right });
+                        _serviceAuditPanel.Children.Add(row);
+                    }
+                }));
+            };
+
+            if (showProgress)
+            {
+                RunBackgroundTask("Memindai kesehatan hardware & service...", ModernTheme.AccentBlue, delegate(Action<int, string> report)
+                {
+                    runScan(report);
+                    return "Pemindaian kesehatan sistem selesai!";
+                });
+            }
+            else
+            {
+                ThreadPool.QueueUserWorkItem(delegate { runScan(null); });
+            }
+        }
+
         // ==================== SHARED UI HELPERS ====================
         private UIElement CreatePageHeader(string title, string subtitle)
         {
@@ -1803,6 +2006,7 @@ namespace T480sTuner.UI
             _chkRegistryCache.IsChecked = (areas & MemoryArea.RegistryCache) != 0;
 
             _chkAutoClean.IsChecked = _settings.AutoCleanEnabled;
+            _chkSafeAutoClean.IsChecked = _settings.SafeAutoCleanSsdMode;
             _txtInterval.Text = _settings.AutoCleanIntervalMinutes.ToString();
             _txtThreshold.Text = _settings.AutoCleanThresholdPercent.ToString();
             _txtExclusions.Text = _settings.ExcludedProcessesCsv;
@@ -1831,6 +2035,7 @@ namespace T480sTuner.UI
         {
             _settings.SelectedMemoryAreas = (int)GetSelectedAreas();
             _settings.AutoCleanEnabled = _chkAutoClean.IsChecked == true;
+            _settings.SafeAutoCleanSsdMode = _chkSafeAutoClean.IsChecked == true;
             _settings.AutoCleanIntervalMinutes = Math.Max(1, Math.Min(120, ParseInt(_txtInterval.Text, 5)));
             _settings.AutoCleanThresholdPercent = Math.Max(30, Math.Min(95, ParseInt(_txtThreshold.Text, 75)));
             _txtInterval.Text = _settings.AutoCleanIntervalMinutes.ToString();
@@ -1999,6 +2204,7 @@ namespace T480sTuner.UI
             var cpu = _cpuMonitor.Sample();
             _latestCpuGhz = cpu.CurrentGhz;
             _latestCpuLoad = cpu.LoadPercent;
+            _healthEngine.RecordCpuSample(cpu.IsOnAc, _activeProfile, cpu.LoadPercent, cpu.CurrentGhz);
 
             _cpuGhzHistory.Add(cpu.CurrentGhz);
             _cpuLoadHistory.Add(cpu.LoadPercent);
@@ -2084,6 +2290,18 @@ namespace T480sTuner.UI
             {
                 Log("Pilih minimal satu area memori di menu Pembersih RAM.");
                 return;
+            }
+
+            // Safe Auto-Clean SSD Mode: skip WorkingSet in background auto-clean unless RAM >= 85%
+            bool isAuto = trigger.IndexOf("Auto", StringComparison.OrdinalIgnoreCase) >= 0;
+            if (isAuto && _chkSafeAutoClean.IsChecked == true)
+            {
+                var snapNow = MemoryEngine.GetSnapshot();
+                if (snapNow.LoadPercent < 85 && (areas & MemoryArea.WorkingSet) != 0)
+                {
+                    areas &= ~MemoryArea.WorkingSet;
+                    if (areas == MemoryArea.None) areas = MemoryArea.StandbyList | MemoryArea.ModifiedPageList;
+                }
             }
 
             RunBackgroundTask("Memulai pembersihan RAM...", ModernTheme.AccentRed, delegate(Action<int, string> report)
