@@ -1,0 +1,14 @@
+# Binaries & build outputs
+*.exe
+!WinMemoryCleaner.exe
+*.pdb
+*.bak
+*.user
+*.settings.json
+bin/
+obj/
+.vs/
+
+# Agent / tooling metadata
+.gemini/
+.impeccable/

@@ -1,0 +1,1862 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using Microsoft.Win32;
+using T480sTuner.Core;
+using Drawing = System.Drawing;
+using WinForms = System.Windows.Forms;
+
+namespace T480sTuner.UI
+{
+    public class MainWindow : Window
+    {
+        private readonly MemoryEngine _memoryEngine = new MemoryEngine();
+        private readonly PowerTuner _powerTuner = new PowerTuner();
+        private readonly ThrottleStopHelper _throttleStop = new ThrottleStopHelper();
+        private readonly AppSettings _settings;
+        private readonly HardwareProfile _hardware;
+
+        private WinForms.NotifyIcon _trayIcon;
+        private DispatcherTimer _monitorTimer;
+        private DateTime _lastAutoClean = DateTime.MinValue;
+        private double _lastFreedMb = 0;
+        private bool _isExiting;
+        private bool _isBusy;
+
+        // Navigation
+        private readonly List<Border> _navItems = new List<Border>();
+        private readonly List<UIElement> _pages = new List<UIElement>();
+        private int _activePageIndex = 0;
+
+        // Animated Progress Overlay Bar
+        private Border _progressCard;
+        private TextBlock _txtProgressTitle;
+        private TextBlock _txtProgressPct;
+        private Border _progressFill;
+        private Grid _progressTrack;
+        private RotateTransform _spinnerRotate;
+
+        // Live Telemetry
+        private TextBlock _txtSideRamPct;
+        private TextBlock _txtSideRamDetail;
+        private Border _sideRamFill;
+        private Grid _sideRamTrack;
+
+        private TextBlock _txtDashRamBig;
+        private TextBlock _txtDashRamSub;
+        private Border _dashRamFill;
+        private Grid _dashRamTrack;
+        private TextBlock _txtDashPowerBig;
+        private TextBlock _txtDashAutoBig;
+        private TextBlock _txtDashAutoSub;
+
+        // Active mode card borders
+        private readonly Dictionary<T480sProfile, Border> _modeCards = new Dictionary<T480sProfile, Border>();
+
+        // RAM & Notification Controls
+        private CheckBox _chkWorkingSet;
+        private CheckBox _chkStandby;
+        private CheckBox _chkStandbyLow;
+        private CheckBox _chkModifiedPage;
+        private CheckBox _chkCombinedPage;
+        private CheckBox _chkSystemCache;
+        private CheckBox _chkModifiedFile;
+        private CheckBox _chkRegistryCache;
+        private CheckBox _chkAutoClean;
+        private TextBox _txtInterval;
+        private TextBox _txtThreshold;
+        private TextBox _txtExclusions;
+        private CheckBox _chkNotifyAuto;
+        private CheckBox _chkNotifyManual;
+        private CheckBox _chkUseToast;
+        private CheckBox _chkUseTrayBalloon;
+        private TextBlock _txtLastCleanSummary;
+
+        // CPU & UHD 620 Controls
+        private ComboBox _cmbBoostMode;
+        private Slider _sldEpp;
+        private TextBlock _txtEppBadge;
+        private TextBox _txtMinCpu;
+        private TextBox _txtMaxCpu;
+        private ComboBox _cmbUhdMode;
+        private CheckBox _chkActiveCooling;
+        private CheckBox _chkDpst;
+        private TextBlock _txtDpstState;
+
+        // ThrottleStop Controls
+        private TextBox _txtTsPath;
+        private TextBox _txtPl1;
+        private TextBox _txtPl2;
+        private TextBox _txtSstMin;
+        private TextBox _txtSstMax;
+        private TextBox _txtTsEpp;
+        private CheckBox _chkSyncMmio;
+        private CheckBox _chkClampPl;
+
+        // System Tweaks Controls
+        private CheckBox _chkTelemetry;
+        private CheckBox _chkSysMain;
+        private CheckBox _chkPowerThrottling;
+        private CheckBox _chkTcpNagle;
+        private CheckBox _chkGameMode;
+
+        // Activity Log
+        private TextBox _txtLog;
+
+        public MainWindow()
+        {
+            _settings = AppSettings.Load();
+            if (!string.IsNullOrEmpty(_settings.ThrottleStopPath))
+                _throttleStop.ExecutablePath = _settings.ThrottleStopPath;
+
+            _hardware = HardwareProfiler.Detect();
+
+            Resources.MergedDictionaries.Add(ModernTheme.CreateResources());
+            BuildWindow();
+            LoadSettingsToUi();
+            SetupTray();
+            StartMonitor();
+            SwitchPage(0);
+
+            Log(string.Format("ATunnerCode aktif. Terdeteksi: {0} {1} | {2} ({3}C/{4}T) | {5} | RAM {6:0.0} GB {7} MHz.",
+                _hardware.Manufacturer, _hardware.Model, _hardware.CpuName,
+                _hardware.PhysicalCores, _hardware.LogicalProcessors,
+                _hardware.GpuSummary, _hardware.TotalRamGb, _hardware.RamSpeedMhz));
+        }
+
+        protected override void OnSourceInitialized(EventArgs e)
+        {
+            base.OnSourceInitialized(e);
+            try
+            {
+                IntPtr hwnd = new WindowInteropHelper(this).Handle;
+                int val = 1;
+                NativeMethods.DwmSetWindowAttribute(hwnd, NativeMethods.DWMWA_USE_IMMERSIVE_DARK_MODE, ref val, sizeof(int));
+            }
+            catch { }
+        }
+
+        private void BuildWindow()
+        {
+            Title = "ATunnerCode — Hardware & RAM Optimizer";
+            Width = 1120;
+            Height = 780;
+            MinWidth = 980;
+            MinHeight = 660;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            Background = ModernTheme.BgCanvas;
+            Foreground = ModernTheme.TextPrimary;
+            FontFamily = new FontFamily("Segoe UI");
+            UseLayoutRounding = true;
+            SnapsToDevicePixels = true;
+
+            try
+            {
+                string exe = System.Reflection.Assembly.GetExecutingAssembly().Location;
+                var iconHandle = Drawing.Icon.ExtractAssociatedIcon(exe);
+                if (iconHandle != null)
+                {
+                    Icon = Imaging.CreateBitmapSourceFromHIcon(
+                        iconHandle.Handle, Int32Rect.Empty,
+                        System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions());
+                }
+            }
+            catch { }
+
+            var root = new Grid();
+            root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(258) });
+            root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var sidebar = BuildSidebar();
+            Grid.SetColumn(sidebar, 0);
+            root.Children.Add(sidebar);
+
+            var rightShell = new Grid();
+            rightShell.RowDefinitions.Add(new RowDefinition { Height = new GridLength(54) });
+            rightShell.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            rightShell.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            rightShell.RowDefinitions.Add(new RowDefinition { Height = new GridLength(112) });
+
+            var topBar = BuildTopBar();
+            Grid.SetRow(topBar, 0);
+            rightShell.Children.Add(topBar);
+
+            var progressBar = BuildProgressBanner();
+            Grid.SetRow(progressBar, 1);
+            rightShell.Children.Add(progressBar);
+
+            var scroll = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Padding = new Thickness(28, 22, 28, 22)
+            };
+            var pageHost = new Grid();
+            _pages.Add(BuildDashboardPage());
+            _pages.Add(BuildMemoryPage());
+            _pages.Add(BuildCpuGpuPage());
+            _pages.Add(BuildThrottleStopPage());
+            _pages.Add(BuildTweaksPage());
+
+            foreach (var p in _pages)
+            {
+                p.Visibility = Visibility.Collapsed;
+                pageHost.Children.Add(p);
+            }
+            scroll.Content = pageHost;
+            Grid.SetRow(scroll, 2);
+            rightShell.Children.Add(scroll);
+
+            var logDrawer = BuildLogDrawer();
+            Grid.SetRow(logDrawer, 3);
+            rightShell.Children.Add(logDrawer);
+
+            Grid.SetColumn(rightShell, 1);
+            root.Children.Add(rightShell);
+
+            Content = root;
+        }
+
+        private UIElement BuildProgressBanner()
+        {
+            _progressCard = new Border
+            {
+                Background = ModernTheme.BrushFromHex("#15202E"),
+                BorderBrush = ModernTheme.BrushFromHex("#233E61"),
+                BorderThickness = new Thickness(0, 0, 0, 1),
+                Padding = new Thickness(28, 10, 28, 12),
+                Visibility = Visibility.Collapsed
+            };
+
+            var st = new StackPanel();
+            var top = new Grid { Margin = new Thickness(0, 0, 0, 7) };
+            top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+            top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            _spinnerRotate = new RotateTransform(0);
+            var spinner = new Path
+            {
+                Width = 16,
+                Height = 16,
+                Stroke = ModernTheme.AccentBlue,
+                StrokeThickness = 2.2,
+                StrokeStartLineCap = PenLineCap.Round,
+                Data = Geometry.Parse("M 8,1 A 7,7 0 1 1 1,8"),
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = _spinnerRotate,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Left
+            };
+            Grid.SetColumn(spinner, 0);
+
+            _txtProgressTitle = new TextBlock
+            {
+                Text = "Memproses...",
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.TextPrimary,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(_txtProgressTitle, 1);
+
+            _txtProgressPct = new TextBlock
+            {
+                Text = "0%",
+                FontSize = 12.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = ModernTheme.AccentBlue,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(_txtProgressPct, 2);
+
+            top.Children.Add(spinner);
+            top.Children.Add(_txtProgressTitle);
+            top.Children.Add(_txtProgressPct);
+
+            _progressTrack = new Grid { Height = 6 };
+            _progressTrack.Children.Add(new Border
+            {
+                Background = ModernTheme.BgInput,
+                CornerRadius = new CornerRadius(3)
+            });
+            _progressFill = new Border
+            {
+                Background = ModernTheme.AccentBlue,
+                CornerRadius = new CornerRadius(3),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Width = 0
+            };
+            _progressTrack.Children.Add(_progressFill);
+
+            st.Children.Add(top);
+            st.Children.Add(_progressTrack);
+            _progressCard.Child = st;
+            return _progressCard;
+        }
+
+        private void BeginProgressUi(string initialMessage, SolidColorBrush accent)
+        {
+            _progressFill.Background = accent;
+            _txtProgressPct.Foreground = accent;
+            _progressCard.Visibility = Visibility.Visible;
+            UpdateProgressUi(5, initialMessage);
+
+            var spinAnim = new DoubleAnimation(0, 360, TimeSpan.FromMilliseconds(900))
+            {
+                RepeatBehavior = RepeatBehavior.Forever
+            };
+            _spinnerRotate.BeginAnimation(RotateTransform.AngleProperty, spinAnim);
+        }
+
+        private void UpdateProgressUi(int percent, string message)
+        {
+            percent = Math.Max(0, Math.Min(100, percent));
+            _txtProgressTitle.Text = message;
+            _txtProgressPct.Text = percent + "%";
+
+            double trackW = _progressTrack.ActualWidth > 0 ? _progressTrack.ActualWidth : 740;
+            double targetW = trackW * (percent / 100.0);
+            var anim = new DoubleAnimation(targetW, TimeSpan.FromMilliseconds(200))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            };
+            _progressFill.BeginAnimation(FrameworkElement.WidthProperty, anim);
+        }
+
+        private void EndProgressUi(string doneMessage, SolidColorBrush accent)
+        {
+            _spinnerRotate.BeginAnimation(RotateTransform.AngleProperty, null);
+            _progressFill.Background = accent;
+            _txtProgressPct.Foreground = accent;
+            UpdateProgressUi(100, doneMessage);
+
+            var hideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1800) };
+            hideTimer.Tick += delegate
+            {
+                hideTimer.Stop();
+                if (!_isBusy)
+                    _progressCard.Visibility = Visibility.Collapsed;
+            };
+            hideTimer.Start();
+        }
+
+        private void RunBackgroundTask(string startText, SolidColorBrush accent, Func<Action<int, string>, string> work, Action onCompleteUi = null)
+        {
+            if (_isBusy)
+            {
+                Log("Proses lain sedang berjalan, harap tunggu sebentar...");
+                return;
+            }
+            _isBusy = true;
+            BeginProgressUi(startText, accent);
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                string finalMsg = "Selesai!";
+                try
+                {
+                    Action<int, string> report = delegate(int pct, string stepMsg)
+                    {
+                        Dispatcher.BeginInvoke(new Action(delegate
+                        {
+                            UpdateProgressUi(pct, stepMsg);
+                        }));
+                    };
+                    finalMsg = work(report);
+                }
+                catch (Exception ex)
+                {
+                    finalMsg = "Gagal: " + ex.Message;
+                }
+                finally
+                {
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        _isBusy = false;
+                        if (onCompleteUi != null) onCompleteUi();
+                        EndProgressUi(finalMsg, ModernTheme.AccentGreen);
+                    }));
+                }
+            });
+        }
+
+        private UIElement BuildSidebar()
+        {
+            var outer = new Border
+            {
+                Background = ModernTheme.BgSidebar,
+                BorderBrush = ModernTheme.BorderSubtle,
+                BorderThickness = new Thickness(0, 0, 1, 0)
+            };
+
+            var dock = new DockPanel();
+
+            var brand = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(18, 20, 16, 18) };
+            var logo = UiIcons.CreateBrandLogo(40);
+            var brandText = new StackPanel { Margin = new Thickness(12, 1, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            brandText.Children.Add(new TextBlock
+            {
+                Text = "ATunnerCode",
+                FontSize = 15.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = ModernTheme.TextPrimary
+            });
+            brandText.Children.Add(new TextBlock
+            {
+                Text = "ThinkPad T480s Suite",
+                FontSize = 11.5,
+                Foreground = ModernTheme.TextSecondary,
+                Margin = new Thickness(0, 2, 0, 0)
+            });
+            brand.Children.Add(logo);
+            brand.Children.Add(brandText);
+            DockPanel.SetDock(brand, Dock.Top);
+            dock.Children.Add(brand);
+
+            var bottomCard = new Border
+            {
+                Margin = new Thickness(14, 10, 14, 16),
+                Padding = new Thickness(14),
+                Background = ModernTheme.BgCard,
+                BorderBrush = ModernTheme.BorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10)
+            };
+            var bStack = new StackPanel();
+            var ramRow = new Grid();
+            ramRow.Children.Add(new TextBlock
+            {
+                Text = "Pemakaian RAM",
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.TextSecondary,
+                HorizontalAlignment = HorizontalAlignment.Left
+            });
+            _txtSideRamPct = new TextBlock
+            {
+                Text = "--%",
+                FontSize = 12.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = ModernTheme.AccentGreen,
+                HorizontalAlignment = HorizontalAlignment.Right
+            };
+            ramRow.Children.Add(_txtSideRamPct);
+
+            _txtSideRamDetail = new TextBlock
+            {
+                Text = "-- / -- GB",
+                FontSize = 11.5,
+                Foreground = ModernTheme.TextMuted,
+                Margin = new Thickness(0, 3, 0, 8)
+            };
+
+            _sideRamTrack = new Grid { Height = 7, Margin = new Thickness(0, 0, 0, 12) };
+            _sideRamTrack.Children.Add(new Border
+            {
+                Background = ModernTheme.BgInput,
+                CornerRadius = new CornerRadius(3.5)
+            });
+            _sideRamFill = new Border
+            {
+                Background = ModernTheme.AccentGreen,
+                CornerRadius = new CornerRadius(3.5),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Width = 0
+            };
+            _sideRamTrack.Children.Add(_sideRamFill);
+
+            var btnClean = CreateButton("Bersihkan RAM", ModernTheme.AccentRed, ModernTheme.AccentRed);
+            btnClean.Click += delegate { RunMemoryCleanAsync("Manual"); };
+
+            var hint = new TextBlock
+            {
+                Text = "Tutup jendela = aktif di System Tray",
+                FontSize = 10.5,
+                Foreground = ModernTheme.TextMuted,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 8, 0, 0)
+            };
+
+            bStack.Children.Add(ramRow);
+            bStack.Children.Add(_txtSideRamDetail);
+            bStack.Children.Add(_sideRamTrack);
+            bStack.Children.Add(btnClean);
+            bStack.Children.Add(hint);
+            bottomCard.Child = bStack;
+            DockPanel.SetDock(bottomCard, Dock.Bottom);
+            dock.Children.Add(bottomCard);
+
+            var navList = new StackPanel { Margin = new Thickness(12, 4, 12, 4) };
+            navList.Children.Add(CreateNavItem(0, UiIcons.Dashboard, "Dashboard & Preset", "Mode cepat & Overclock"));
+            navList.Children.Add(CreateNavItem(1, UiIcons.Memory, "Pembersih RAM", "Auto-clean & notifikasi"));
+            navList.Children.Add(CreateNavItem(2, UiIcons.Cpu, "CPU & UHD 620", "Frekuensi, suhu & layar"));
+            navList.Children.Add(CreateNavItem(3, UiIcons.Bolt, "TDP, PL1/PL2 & OC", "ThrottleStop 9.6 & Boost"));
+            navList.Children.Add(CreateNavItem(4, UiIcons.Sliders, "Optimasi Sistem", "Service & latensi net"));
+
+            dock.Children.Add(navList);
+            outer.Child = dock;
+            return outer;
+        }
+
+        private Border CreateNavItem(int index, string iconData, string title, string subtitle)
+        {
+            var border = new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(12, 10, 12, 10),
+                Margin = new Thickness(0, 0, 0, 4),
+                BorderThickness = new Thickness(1),
+                BorderBrush = Brushes.Transparent,
+                Background = Brushes.Transparent,
+                Cursor = System.Windows.Input.Cursors.Hand,
+                Tag = index
+            };
+
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var icon = UiIcons.CreateIcon(iconData, ModernTheme.TextSecondary, 16);
+            icon.VerticalAlignment = VerticalAlignment.Center;
+            icon.HorizontalAlignment = HorizontalAlignment.Left;
+            Grid.SetColumn(icon, 0);
+
+            var textStack = new StackPanel { Margin = new Thickness(6, 0, 0, 0) };
+            textStack.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.TextPrimary
+            });
+            textStack.Children.Add(new TextBlock
+            {
+                Text = subtitle,
+                FontSize = 11,
+                Foreground = ModernTheme.TextMuted,
+                Margin = new Thickness(0, 1, 0, 0)
+            });
+            Grid.SetColumn(textStack, 1);
+
+            grid.Children.Add(icon);
+            grid.Children.Add(textStack);
+            border.Child = grid;
+
+            border.MouseEnter += delegate
+            {
+                if (_activePageIndex != index)
+                    border.Background = ModernTheme.BgCard;
+            };
+            border.MouseLeave += delegate
+            {
+                if (_activePageIndex != index)
+                    border.Background = Brushes.Transparent;
+            };
+            border.MouseLeftButtonUp += delegate { SwitchPage(index); };
+
+            _navItems.Add(border);
+            return border;
+        }
+
+        private void SwitchPage(int index)
+        {
+            _activePageIndex = index;
+            for (int i = 0; i < _pages.Count; i++)
+                _pages[i].Visibility = (i == index) ? Visibility.Visible : Visibility.Collapsed;
+
+            for (int i = 0; i < _navItems.Count; i++)
+            {
+                bool active = (i == index);
+                _navItems[i].Background = active ? ModernTheme.BgCardElevated : Brushes.Transparent;
+                _navItems[i].BorderBrush = active ? ModernTheme.BorderHover : Brushes.Transparent;
+                var grid = (Grid)_navItems[i].Child;
+                var icon = (Path)grid.Children[0];
+                icon.Stroke = active ? ModernTheme.AccentRed : ModernTheme.TextSecondary;
+            }
+        }
+
+        private UIElement BuildTopBar()
+        {
+            var border = new Border
+            {
+                Background = ModernTheme.BgSidebar,
+                BorderBrush = ModernTheme.BorderSubtle,
+                BorderThickness = new Thickness(0, 0, 0, 1),
+                Padding = new Thickness(28, 0, 28, 0)
+            };
+
+            var grid = new Grid();
+            var chips = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            chips.Children.Add(CreateHwChip(_hardware.Model));
+            chips.Children.Add(CreateHwChip(string.Format("i7-8650U ({0}C/{1}T)", _hardware.PhysicalCores, _hardware.LogicalProcessors)));
+            chips.Children.Add(CreateHwChip("Intel UHD 620"));
+            chips.Children.Add(CreateHwChip(string.Format("{0:0.0} GB @ {1} MHz", _hardware.TotalRamGb, _hardware.RamSpeedMhz)));
+            grid.Children.Add(chips);
+
+            var badge = new Border
+            {
+                Background = ModernTheme.BrushFromHex("#14261E"),
+                BorderBrush = ModernTheme.BrushFromHex("#1F4D36"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(10, 4, 10, 4),
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Right
+            };
+            var badgeStack = new StackPanel { Orientation = Orientation.Horizontal };
+            badgeStack.Children.Add(new Ellipse
+            {
+                Width = 7,
+                Height = 7,
+                Fill = ModernTheme.AccentGreen,
+                Margin = new Thickness(0, 0, 6, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            badgeStack.Children.Add(new TextBlock
+            {
+                Text = "Background Ready",
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.AccentGreen
+            });
+            badge.Child = badgeStack;
+            grid.Children.Add(badge);
+
+            border.Child = grid;
+            return border;
+        }
+
+        private Border CreateHwChip(string text)
+        {
+            return new Border
+            {
+                Background = ModernTheme.BgCard,
+                BorderBrush = ModernTheme.BorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(9, 4, 9, 4),
+                Margin = new Thickness(0, 0, 8, 0),
+                Child = new TextBlock
+                {
+                    Text = text,
+                    FontSize = 11.5,
+                    Foreground = ModernTheme.TextSecondary,
+                    FontWeight = FontWeights.Medium
+                }
+            };
+        }
+
+        private UIElement BuildLogDrawer()
+        {
+            var border = new Border
+            {
+                Background = ModernTheme.BgSidebar,
+                BorderBrush = ModernTheme.BorderSubtle,
+                BorderThickness = new Thickness(0, 1, 0, 0),
+                Padding = new Thickness(28, 8, 28, 10)
+            };
+
+            var dock = new DockPanel();
+            var header = new Grid { Margin = new Thickness(0, 0, 0, 5) };
+            header.Children.Add(new TextBlock
+            {
+                Text = "Riwayat Aktivitas",
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.TextSecondary,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+
+            var btnClear = new TextBlock
+            {
+                Text = "Bersihkan Log",
+                FontSize = 11.5,
+                Foreground = ModernTheme.AccentBlue,
+                Cursor = System.Windows.Input.Cursors.Hand,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            btnClear.MouseLeftButtonUp += delegate { _txtLog.Clear(); };
+            header.Children.Add(btnClear);
+
+            DockPanel.SetDock(header, Dock.Top);
+            dock.Children.Add(header);
+
+            _txtLog = new TextBox
+            {
+                IsReadOnly = true,
+                TextWrapping = TextWrapping.Wrap,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = 11.5,
+                Foreground = ModernTheme.BrushFromHex("#CBD5E1"),
+                Background = ModernTheme.BgInput,
+                Padding = new Thickness(10, 6, 10, 6)
+            };
+            dock.Children.Add(_txtLog);
+            border.Child = dock;
+            return border;
+        }
+
+        // ==================== PAGE 1: DASHBOARD ====================
+        private UIElement BuildDashboardPage()
+        {
+            var stack = new StackPanel();
+            stack.Children.Add(CreatePageHeader(
+                "Dashboard ATunnerCode",
+                string.Format("Platform terdeteksi: {0}. Pantau kondisi RAM, status background cleaner, dan pilih profil performa sesuai kebutuhan Anda.", _hardware.PlatformClass)));
+
+            var statusGrid = new UniformGrid { Columns = 3, Margin = new Thickness(0, 0, 0, 22) };
+
+            // RAM Metric Card with inline progress track
+            _txtDashRamBig = new TextBlock { Text = "-- / -- GB", FontSize = 18, FontWeight = FontWeights.Bold, Foreground = ModernTheme.AccentGreen };
+            _txtDashRamSub = new TextBlock { Text = "Memuat status memori...", FontSize = 12, Foreground = ModernTheme.TextSecondary, Margin = new Thickness(0, 4, 0, 8) };
+            _dashRamTrack = new Grid { Height = 5 };
+            _dashRamTrack.Children.Add(new Border { Background = ModernTheme.BgInput, CornerRadius = new CornerRadius(2.5) });
+            _dashRamFill = new Border { Background = ModernTheme.AccentGreen, CornerRadius = new CornerRadius(2.5), HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
+            _dashRamTrack.Children.Add(_dashRamFill);
+            var ramCard = CreateMetricCard("Kondisi RAM", _txtDashRamBig, _txtDashRamSub, new Thickness(0, 0, 10, 0));
+            ((StackPanel)ramCard.Child).Children.Add(_dashRamTrack);
+            statusGrid.Children.Add(ramCard);
+
+            _txtDashPowerBig = new TextBlock { Text = PowerTuner.GetActiveSchemeName(), FontSize = 18, FontWeight = FontWeights.Bold, Foreground = ModernTheme.AccentBlue, TextTrimming = TextTrimming.CharacterEllipsis };
+            var pSub = new TextBlock { Text = "Turbo Boost, EPP & Intel UHD 620", FontSize = 12, Foreground = ModernTheme.TextSecondary, Margin = new Thickness(0, 4, 0, 0) };
+            statusGrid.Children.Add(CreateMetricCard("Power Plan Aktif", _txtDashPowerBig, pSub, new Thickness(5, 0, 5, 0)));
+
+            _txtDashAutoBig = new TextBlock { Text = "Aktif", FontSize = 18, FontWeight = FontWeights.Bold, Foreground = ModernTheme.AccentAmber };
+            _txtDashAutoSub = new TextBlock { Text = "Menunggu threshold...", FontSize = 12, Foreground = ModernTheme.TextSecondary, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap };
+            statusGrid.Children.Add(CreateMetricCard("Auto-Cleaner & Notif", _txtDashAutoBig, _txtDashAutoSub, new Thickness(10, 0, 0, 0)));
+
+            stack.Children.Add(statusGrid);
+
+            stack.Children.Add(new TextBlock
+            {
+                Text = "Pilih Mode Performa",
+                FontSize = 15,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.TextPrimary,
+                Margin = new Thickness(0, 0, 0, 12)
+            });
+
+            var modeGrid = new UniformGrid { Columns = 2, Margin = new Thickness(0, 0, 0, 18) };
+            modeGrid.Children.Add(CreateModeCard(
+                T480sProfile.BatteryEco,
+                UiIcons.Battery, "Cool & Quiet", ModernTheme.AccentGreen,
+                "Hemat Baterai",
+                "Ideal tanpa charger. Mematikan Turbo Boost agar suhu laptop adem, kipas senyap, dan daya tahan baterai maksimal.",
+                "Terapkan Hemat Baterai",
+                new Thickness(0, 0, 8, 12)));
+
+            modeGrid.Children.Add(CreateModeCard(
+                T480sProfile.BalancedDaily,
+                UiIcons.Balance, "Rekomendasi", ModernTheme.AccentBlue,
+                "Harian Seimbang",
+                "Ideal untuk kerja kantoran, browsing, & coding. Turbo Boost aktif cerdas hanya saat dibutuhkan sehingga tetap responsif & adem.",
+                "Terapkan Seimbang",
+                new Thickness(8, 0, 0, 12)));
+
+            modeGrid.Children.Add(CreateModeCard(
+                T480sProfile.PerformanceGaming,
+                UiIcons.Spark, "Max UHD 620", ModernTheme.AccentAmber,
+                "Performa / Gaming",
+                "Ideal saat colok charger, edit media, atau gaming ringan. Mengunci EPP 0 & UHD 620 ke performa maksimal dengan kipas aktif.",
+                "Terapkan Performa",
+                new Thickness(0, 0, 8, 0)));
+
+            modeGrid.Children.Add(CreateModeCard(
+                T480sProfile.OverclockSustained,
+                UiIcons.Bolt, "Sustained 4.2 GHz", ModernTheme.AccentRed,
+                "Overclock Performa (Cooler Optimal)",
+                "Mengunci Min/Max CPU 100% di charger, Turbo Aggressive, EPP 0, UHD 620 Max Perf & PCIe ASPM Off beserta ThrottleStop TDP 44W/51W.",
+                "Aktifkan Overclock Performa",
+                new Thickness(8, 0, 0, 0)));
+
+            stack.Children.Add(modeGrid);
+
+            var quickCard = new Border
+            {
+                Background = ModernTheme.BgCard,
+                BorderBrush = ModernTheme.BorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(18, 14, 18, 14)
+            };
+            var qGrid = new Grid();
+            qGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            qGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var qText = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0) };
+            qText.Children.Add(new TextBlock
+            {
+                Text = "Optimasi Instan 1-Klik",
+                FontSize = 14,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.TextPrimary
+            });
+            qText.Children.Add(new TextBlock
+            {
+                Text = "Langsung bersihkan tumpukan cache RAM dan aktifkan Mode Harian Seimbang dengan satu klik.",
+                FontSize = 12,
+                Foreground = ModernTheme.TextSecondary,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 3, 0, 0)
+            });
+            Grid.SetColumn(qText, 0);
+
+            var btnQuick = CreateButton("Optimasi Cepat Sekarang", ModernTheme.AccentRed, ModernTheme.AccentRed);
+            btnQuick.Padding = new Thickness(18, 10, 18, 10);
+            btnQuick.VerticalAlignment = VerticalAlignment.Center;
+            btnQuick.Click += delegate { RunQuickOptimizeAsync(); };
+            Grid.SetColumn(btnQuick, 1);
+
+            qGrid.Children.Add(qText);
+            qGrid.Children.Add(btnQuick);
+            quickCard.Child = qGrid;
+            stack.Children.Add(quickCard);
+
+            return stack;
+        }
+
+        private Border CreateMetricCard(string label, TextBlock valueBlock, TextBlock subBlock, Thickness margin)
+        {
+            var card = new Border
+            {
+                Background = ModernTheme.BgCard,
+                BorderBrush = ModernTheme.BorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(16, 14, 16, 14),
+                Margin = margin
+            };
+            var st = new StackPanel();
+            st.Children.Add(new TextBlock
+            {
+                Text = label,
+                FontSize = 12,
+                Foreground = ModernTheme.TextSecondary,
+                Margin = new Thickness(0, 0, 0, 6)
+            });
+            st.Children.Add(valueBlock);
+            st.Children.Add(subBlock);
+            card.Child = st;
+            return card;
+        }
+
+        private Border CreateModeCard(T480sProfile profile, string iconData, string tagText, SolidColorBrush accent, string title, string desc, string btnText, Thickness margin)
+        {
+            var card = new Border
+            {
+                Background = ModernTheme.BgCard,
+                BorderBrush = ModernTheme.BorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(16),
+                Margin = margin
+            };
+            _modeCards[profile] = card;
+
+            var dock = new DockPanel();
+
+            var topRow = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+            topRow.Children.Add(UiIcons.CreateIcon(iconData, accent, 20));
+            var pill = new Border
+            {
+                Background = ModernTheme.BgInput,
+                BorderBrush = ModernTheme.BorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(8, 3, 8, 3),
+                HorizontalAlignment = HorizontalAlignment.Right
+            };
+            pill.Child = new TextBlock { Text = tagText, FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = accent };
+            topRow.Children.Add(pill);
+            DockPanel.SetDock(topRow, Dock.Top);
+            dock.Children.Add(topRow);
+
+            var btn = CreateButton(btnText, accent, accent);
+            btn.Margin = new Thickness(0, 12, 0, 0);
+            btn.Click += delegate { ApplyPowerProfileAsync(profile); };
+            DockPanel.SetDock(btn, Dock.Bottom);
+            dock.Children.Add(btn);
+
+            var body = new StackPanel();
+            body.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontSize = 14,
+                FontWeight = FontWeights.Bold,
+                Foreground = ModernTheme.TextPrimary,
+                Margin = new Thickness(0, 0, 0, 5)
+            });
+            body.Children.Add(new TextBlock
+            {
+                Text = desc,
+                FontSize = 12,
+                Foreground = ModernTheme.TextSecondary,
+                TextWrapping = TextWrapping.Wrap,
+                LineHeight = 17.5
+            });
+            dock.Children.Add(body);
+
+            card.Child = dock;
+            return card;
+        }
+
+        // ==================== PAGE 2: MEMORY CLEANER & NOTIFICATIONS ====================
+        private UIElement BuildMemoryPage()
+        {
+            var stack = new StackPanel();
+            stack.Children.Add(CreatePageHeader(
+                "Pembersih RAM, Otomatisasi & Notifikasi",
+                "Mengadopsi mesin WinMemoryCleaner langsung ke aplikasi. Atur pembersihan otomatis beserta notifikasi desktop agar Anda tahu persis kapan RAM dibersihkan di background."));
+
+            var actionBar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 16) };
+            var btnClean = CreateButton("Bersihkan RAM Sekarang", ModernTheme.AccentRed, ModernTheme.AccentRed);
+            btnClean.Padding = new Thickness(18, 9, 18, 9);
+            btnClean.Click += delegate { RunMemoryCleanAsync("Manual"); };
+
+            var btnSafe = CreateButton("Pilih Rekomendasi Aman", ModernTheme.BgCardElevated, ModernTheme.BorderHover);
+            btnSafe.Margin = new Thickness(10, 0, 0, 0);
+            btnSafe.Click += delegate
+            {
+                _chkWorkingSet.IsChecked = true;
+                _chkStandby.IsChecked = true;
+                _chkStandbyLow.IsChecked = false;
+                _chkModifiedPage.IsChecked = true;
+                _chkCombinedPage.IsChecked = true;
+                _chkSystemCache.IsChecked = true;
+                _chkModifiedFile.IsChecked = false;
+                _chkRegistryCache.IsChecked = false;
+                Log("Memilih area pembersihan RAM yang aman & direkomendasikan.");
+            };
+
+            actionBar.Children.Add(btnClean);
+            actionBar.Children.Add(btnSafe);
+            stack.Children.Add(actionBar);
+
+            // Card 1: Automation
+            var autoCard = CreateGroupCard("Otomatisasi di Background");
+            var autoStack = (StackPanel)autoCard.Child;
+
+            _chkAutoClean = CreateToggleRow(autoStack,
+                "Aktifkan Pembersihan Otomatis",
+                "Berjalan diam-diam di background dan membersihkan RAM otomatis saat pemakaian melewati batas ambang.",
+                true);
+
+            var rowInt = new Grid { Margin = new Thickness(0, 10, 0, 10) };
+            rowInt.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            rowInt.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(90) });
+            rowInt.Children.Add(CreateSettingLabel("Jeda Minimal Antar Pembersihan (Menit)", "Mencegah pembersihan terjadi terlalu sering berturut-turut."));
+            _txtInterval = new TextBox { Text = "5", HorizontalContentAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(_txtInterval, 1);
+            rowInt.Children.Add(_txtInterval);
+            autoStack.Children.Add(rowInt);
+
+            var rowThr = new Grid { Margin = new Thickness(0, 4, 0, 10) };
+            rowThr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            rowThr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(90) });
+            rowThr.Children.Add(CreateSettingLabel("Ambang Batas RAM (%)", "Otomatis membersihkan RAM ketika penggunaan mencapai persentase ini (disarankan 75%)."));
+            _txtThreshold = new TextBox { Text = "75", HorizontalContentAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(_txtThreshold, 1);
+            rowThr.Children.Add(_txtThreshold);
+            autoStack.Children.Add(rowThr);
+
+            autoStack.Children.Add(new TextBlock
+            {
+                Text = "Daftar Proses yang Dilindungi (tidak ikut dipangkas, pisahkan dengan koma):",
+                FontSize = 12,
+                Foreground = ModernTheme.TextSecondary,
+                Margin = new Thickness(0, 4, 0, 6)
+            });
+            _txtExclusions = new TextBox { TextWrapping = TextWrapping.Wrap, Height = 52 };
+            autoStack.Children.Add(_txtExclusions);
+
+            // Card 2: Notification System
+            var notifCard = CreateGroupCard("Sistem Notifikasi Pembersihan RAM");
+            var notifStack = (StackPanel)notifCard.Child;
+
+            _chkNotifyAuto = CreateToggleRow(notifStack,
+                "Beritahu Saat Auto-Clean Background Berjalan",
+                "Menampilkan notifikasi setiap kali pembersihan otomatis dipicu di background agar Anda tahu aplikasi bekerja sesuai jadwal.");
+
+            _chkNotifyManual = CreateToggleRow(notifStack,
+                "Beritahu Saat Pembersihan Manual / System Tray",
+                "Menampilkan ringkasan jumlah MB RAM yang berhasil dibebaskan setelah pembersihan manual.");
+
+            _chkUseToast = CreateToggleRow(notifStack,
+                "Popup Toast Modern ATunnerCode (Pojok Kanan Bawah)",
+                "Notifikasi gelap dengan logo ATunnerCode yang tetap tampil jelas meskipun Focus Assist Windows aktif.");
+
+            _chkUseTrayBalloon = CreateToggleRow(notifStack,
+                "Notifikasi Bawaan Windows (System Tray Balloon)",
+                "Mengirim pemberitahuan ke Action Center / System Tray Windows.",
+                true);
+
+            _txtLastCleanSummary = new TextBlock
+            {
+                Text = "Status: Belum ada pembersihan pada sesi ini.",
+                FontSize = 12,
+                Foreground = ModernTheme.AccentAmber,
+                Margin = new Thickness(0, 10, 0, 12)
+            };
+            notifStack.Children.Add(_txtLastCleanSummary);
+
+            var notifBtns = new StackPanel { Orientation = Orientation.Horizontal };
+            var btnSaveAllRam = CreateButton("Simpan Pengaturan Auto-Clean & Notifikasi", ModernTheme.AccentBlue, ModernTheme.AccentBlue);
+            btnSaveAllRam.Click += delegate { SaveUiToSettings(); Log("Pengaturan Auto-Clean & Notifikasi berhasil disimpan."); };
+
+            var btnTestNotif = CreateButton("Tes Notifikasi Sekarang", ModernTheme.BgCardElevated, ModernTheme.BorderHover);
+            btnTestNotif.Margin = new Thickness(10, 0, 0, 0);
+            btnTestNotif.Click += delegate
+            {
+                SaveUiToSettings();
+                ShowCleanNotification("Tes Notifikasi", 384.5, 76, 58, 120);
+                Log("Notifikasi tes dikirim sesuai pengaturan Anda.");
+            };
+            notifBtns.Children.Add(btnSaveAllRam);
+            notifBtns.Children.Add(btnTestNotif);
+            notifStack.Children.Add(notifBtns);
+
+            stack.Children.Add(autoCard);
+            stack.Children.Add(notifCard);
+
+            // Card 3: Areas
+            var areaCard = CreateGroupCard("Area Memori yang Dibersihkan");
+            var areaStack = (StackPanel)areaCard.Child;
+            _chkWorkingSet = CreateToggleRow(areaStack, "Working Set (Memori Aplikasi)", "Memangkas RAM berlebih dari aplikasi yang sedang terbuka agar memori tersedia lebih lega.");
+            _chkStandby = CreateToggleRow(areaStack, "Standby List — Paling Efektif", "Menghapus cache file lama di RAM tanpa menutup aplikasi yang sedang berjalan.");
+            _chkStandbyLow = CreateToggleRow(areaStack, "Standby List (Prioritas Rendah)", "Versi lebih ringan yang hanya membersihkan cache prioritas rendah.");
+            _chkModifiedPage = CreateToggleRow(areaStack, "Modified Page List", "Menyimpan data tertunda ke SSD lalu membebaskan halamannya dari RAM.");
+            _chkCombinedPage = CreateToggleRow(areaStack, "Combined Page List", "Menggabungkan halaman memori identik di RAM untuk menghemat kapasitas.");
+            _chkSystemCache = CreateToggleRow(areaStack, "System File Cache", "Membersihkan cache sistem file Windows yang membesar saat menyalin file.");
+            _chkModifiedFile = CreateToggleRow(areaStack, "Modified File Cache (Flush Drive)", "Menulis buffer disk yang tertunda langsung ke SSD.");
+            _chkRegistryCache = CreateToggleRow(areaStack, "Registry Cache", "Merapikan cache registry Windows di memori.", true);
+
+            stack.Children.Add(areaCard);
+            return stack;
+        }
+
+        // ==================== PAGE 3: CPU & UHD 620 ====================
+        private UIElement BuildCpuGpuPage()
+        {
+            var stack = new StackPanel();
+            stack.Children.Add(CreatePageHeader(
+                "Tuning CPU i7-8650U & Grafis Intel UHD 620",
+                "Atur agresivitas Turbo Boost, frekuensi minimum/maksimum, SpeedShift EPP, manajemen daya UHD 620, dan stabilitas kecerahan layar."));
+
+            var card = CreateGroupCard("Pengaturan Halus (Saat Colok Charger / AC)");
+            var st = (StackPanel)card.Child;
+
+            var rowBoost = CreateControlRow(st,
+                "Mode Turbo Boost CPU",
+                "Menentukan agresivitas clock hingga 4.2 GHz. Pilih 'Aggressive' jika menggunakan cooler optimal untuk performa penuh.");
+            _cmbBoostMode = new ComboBox { Width = 250 };
+            _cmbBoostMode.Items.Add("0 - Disabled (Paling Adem)");
+            _cmbBoostMode.Items.Add("1 - Enabled (Standar)");
+            _cmbBoostMode.Items.Add("2 - Aggressive (Overclock Boost)");
+            _cmbBoostMode.Items.Add("3 - Efficient Enabled (Rekomendasi)");
+            _cmbBoostMode.Items.Add("4 - Efficient Aggressive");
+            _cmbBoostMode.SelectedIndex = 3;
+            Grid.SetColumn(_cmbBoostMode, 1);
+            rowBoost.Children.Add(_cmbBoostMode);
+
+            var rowEpp = new Grid { Margin = new Thickness(0, 10, 0, 12) };
+            rowEpp.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            rowEpp.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(250) });
+            rowEpp.Children.Add(CreateSettingLabel("SpeedShift EPP (0 = Ngebut, 100 = Hemat)", "Mengatur seberapa cepat CPU merespons beban kerja. 0 = clock maksimal instan."));
+            var eppPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            _sldEpp = new Slider { Width = 195, Minimum = 0, Maximum = 100, Value = 35, IsSnapToTickEnabled = true, TickFrequency = 5, VerticalAlignment = VerticalAlignment.Center };
+            _txtEppBadge = new TextBlock { Text = "35", Width = 42, TextAlignment = TextAlignment.Right, FontWeight = FontWeights.Bold, Foreground = ModernTheme.AccentBlue, VerticalAlignment = VerticalAlignment.Center };
+            _sldEpp.ValueChanged += delegate { _txtEppBadge.Text = ((int)_sldEpp.Value).ToString(); };
+            eppPanel.Children.Add(_sldEpp);
+            eppPanel.Children.Add(_txtEppBadge);
+            Grid.SetColumn(eppPanel, 1);
+            rowEpp.Children.Add(eppPanel);
+            st.Children.Add(rowEpp);
+            st.Children.Add(CreateDivider());
+
+            var rowMin = CreateControlRow(st,
+                "Batas Minimal CPU (%)",
+                "Set ke 100% saat mode Overclock agar clock CPU selalu siaga di frekuensi tinggi (default: 5%).");
+            _txtMinCpu = new TextBox { Text = "5", Width = 90, HorizontalContentAlignment = HorizontalAlignment.Center };
+            Grid.SetColumn(_txtMinCpu, 1);
+            rowMin.Children.Add(_txtMinCpu);
+
+            var rowMax = CreateControlRow(st,
+                "Batas Maksimal CPU (%)",
+                "100% membuka penuh Turbo Boost hingga 4.2 GHz; turunkan ke 85–95% jika ingin menjaga suhu tetap rendah.");
+            _txtMaxCpu = new TextBox { Text = "100", Width = 90, HorizontalContentAlignment = HorizontalAlignment.Center };
+            Grid.SetColumn(_txtMaxCpu, 1);
+            rowMax.Children.Add(_txtMaxCpu);
+
+            var rowUhd = CreateControlRow(st,
+                "Intel UHD 620 Power Plan",
+                "Mengatur prioritas daya GPU terintegrasi untuk rendering UI, video HD, dan game ringan.");
+            _cmbUhdMode = new ComboBox { Width = 250 };
+            _cmbUhdMode.Items.Add("0 - Maximum Battery Life");
+            _cmbUhdMode.Items.Add("1 - Balanced (Seimbang)");
+            _cmbUhdMode.Items.Add("2 - Maximum Performance");
+            _cmbUhdMode.SelectedIndex = 1;
+            Grid.SetColumn(_cmbUhdMode, 1);
+            rowUhd.Children.Add(_cmbUhdMode);
+
+            _chkActiveCooling = CreateToggleRow(st,
+                "Pendinginan Aktif (Kipas Prioritas)",
+                "Kipas akan berputar maksimal lebih dulu sebelum CPU menurunkan kecepatan (thermal throttling).");
+            _chkActiveCooling.IsChecked = true;
+
+            bool? dpst = PowerTuner.GetIntelDpstEnabled();
+            _txtDpstState = new TextBlock
+            {
+                Text = dpst.HasValue ? (dpst.Value ? "Status saat ini: Aktif" : "Status saat ini: Nonaktif (Disarankan)") : "Status: Tidak terdeteksi",
+                FontSize = 11.5,
+                Foreground = ModernTheme.AccentAmber,
+                Margin = new Thickness(0, 2, 0, 8)
+            };
+            _chkDpst = CreateToggleRow(st,
+                "Intel DPST (Auto-Contrast Layar)",
+                "DPST sering membuat layar T480s berubah terang/redup sendiri. Matikan agar warna & kecerahan layar stabil (butuh restart).",
+                true);
+            _chkDpst.IsChecked = dpst ?? true;
+            _chkDpst.Click += delegate
+            {
+                bool want = _chkDpst.IsChecked == true;
+                Log(PowerTuner.SetIntelDpst(want));
+                bool? now = PowerTuner.GetIntelDpstEnabled();
+                _txtDpstState.Text = now.HasValue ? (now.Value ? "Status saat ini: Aktif" : "Status saat ini: Nonaktif (Disarankan)") : "Status: Tidak terdeteksi";
+            };
+            st.Children.Add(_txtDpstState);
+
+            var btnApply = CreateButton("Terapkan Pengaturan CPU & UHD 620", ModernTheme.AccentBlue, ModernTheme.AccentBlue);
+            btnApply.HorizontalAlignment = HorizontalAlignment.Left;
+            btnApply.Margin = new Thickness(0, 8, 0, 0);
+            btnApply.Click += delegate
+            {
+                int boostIdx = _cmbBoostMode.SelectedIndex;
+                int epp = (int)_sldEpp.Value;
+                int minCpu = Math.Max(5, Math.Min(100, ParseInt(_txtMinCpu.Text, 5)));
+                int maxCpu = Math.Max(minCpu, Math.Min(100, ParseInt(_txtMaxCpu.Text, 100)));
+                int uhdIdx = _cmbUhdMode.SelectedIndex;
+                bool activeCool = _chkActiveCooling.IsChecked == true;
+                _txtMinCpu.Text = minCpu.ToString();
+                _txtMaxCpu.Text = maxCpu.ToString();
+
+                RunBackgroundTask("Menerapkan pengaturan CPU & UHD 620...", ModernTheme.AccentBlue, delegate(Action<int, string> report)
+                {
+                    report(35, "Mengatur Turbo Boost & SpeedShift EPP...");
+                    Thread.Sleep(180);
+                    report(75, "Menerapkan daya Intel UHD 620 & Cooling Policy...");
+                    string msg = _powerTuner.ApplyCustom(boostIdx, epp, minCpu, maxCpu, uhdIdx, activeCool);
+                    Dispatcher.BeginInvoke(new Action(delegate { Log(msg); }));
+                    return "Pengaturan CPU & UHD 620 berhasil diterapkan!";
+                }, delegate
+                {
+                    _txtDashPowerBig.Text = PowerTuner.GetActiveSchemeName();
+                });
+            };
+            st.Children.Add(btnApply);
+
+            stack.Children.Add(card);
+            return stack;
+        }
+
+        // ==================== PAGE 4: THROTTLESTOP & OVERCLOCK ====================
+        private UIElement BuildThrottleStopPage()
+        {
+            var stack = new StackPanel();
+            stack.Children.Add(CreatePageHeader(
+                "Power Limit PL1/PL2 & Overclock Frekuensi (ThrottleStop 9.6)",
+                "Buka batas daya standar 15W ThinkPad T480s menjadi 25W–51W dan kunci multiplier frekuensi tinggi agar i7-8650U berjalan di boost penuh."));
+
+            var notice = new Border
+            {
+                Background = ModernTheme.BrushFromHex("#182230"),
+                BorderBrush = ModernTheme.BrushFromHex("#2A4260"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(14, 10, 14, 10),
+                Margin = new Thickness(0, 0, 0, 16)
+            };
+            notice.Child = new TextBlock
+            {
+                Text = "Info Teknis i7-8650U: Multiplier maksimum hardware terkunci di 42x (4.20 GHz 1–2 core / 3.90 GHz all-core). Mode Overclock di sini membuka batas daya PL1/PL2 + Sync MMIO + mengunci SpeedShift Multiplier agar frekuensi tetap tinggi tanpa turun ke 15W. Untuk undervolt FIVR mV, klik tombol 'FIVR' langsung di jendela ThrottleStop (bila tidak dikunci BIOS).",
+                FontSize = 12,
+                Foreground = ModernTheme.BrushFromHex("#93C5FD"),
+                TextWrapping = TextWrapping.Wrap,
+                LineHeight = 17.5
+            };
+            stack.Children.Add(notice);
+
+            var card = CreateGroupCard("Konfigurasi ThrottleStop 9.6 (Format MSR 0x610 & SpeedShift)");
+            var st = (StackPanel)card.Child;
+
+            st.Children.Add(new TextBlock { Text = "Lokasi File ThrottleStop.exe", FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.TextPrimary, Margin = new Thickness(0, 0, 0, 6) });
+            var pathGrid = new Grid { Margin = new Thickness(0, 0, 0, 16) };
+            pathGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            pathGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            _txtTsPath = new TextBox { Text = _throttleStop.ExecutablePath };
+            Grid.SetColumn(_txtTsPath, 0);
+            var btnBrowse = CreateButton("Cari File...", ModernTheme.BgCardElevated, ModernTheme.BorderHover);
+            btnBrowse.Margin = new Thickness(10, 0, 0, 0);
+            btnBrowse.Click += delegate
+            {
+                var dlg = new OpenFileDialog { Filter = "ThrottleStop|ThrottleStop.exe|Executable|*.exe" };
+                if (dlg.ShowDialog() == true)
+                {
+                    _txtTsPath.Text = dlg.FileName;
+                    _throttleStop.ExecutablePath = dlg.FileName;
+                    _settings.ThrottleStopPath = dlg.FileName;
+                    _settings.Save();
+                }
+            };
+            Grid.SetColumn(btnBrowse, 1);
+            pathGrid.Children.Add(_txtTsPath);
+            pathGrid.Children.Add(btnBrowse);
+            st.Children.Add(pathGrid);
+
+            st.Children.Add(new TextBlock { Text = "Preset Cepat ThinkPad T480s:", FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.TextPrimary, Margin = new Thickness(0, 0, 0, 8) });
+            var presets = new WrapPanel { Margin = new Thickness(0, 0, 0, 14) };
+
+            var p1 = CreateButton("Adem 15W/25W (1–42x)", ModernTheme.BrushFromHex("#193829"), ModernTheme.BrushFromHex("#22543D"));
+            p1.Margin = new Thickness(0, 0, 8, 8);
+            p1.Click += delegate { SetTsInputs(15, 25, 1, 42, 80, true, false); };
+
+            var p2 = CreateButton("Sweet Spot 25W/44W (1–42x)", ModernTheme.BrushFromHex("#142D46"), ModernTheme.BrushFromHex("#1E4E79"));
+            p2.Margin = new Thickness(0, 0, 8, 8);
+            p2.Click += delegate { SetTsInputs(25, 44, 1, 42, 35, true, false); };
+
+            var p3 = CreateButton("Performa 35W/44W (12–42x)", ModernTheme.BrushFromHex("#3B2B14"), ModernTheme.BrushFromHex("#6B4E1E"));
+            p3.Margin = new Thickness(0, 0, 8, 8);
+            p3.Click += delegate { SetTsInputs(35, 44, 12, 42, 0, true, false); };
+
+            var p4 = CreateButton("Overclock Cooler 44W/51W (30–42x, EPP 0)", ModernTheme.BrushFromHex("#3B191B"), ModernTheme.BrushFromHex("#7F1D1D"));
+            p4.Margin = new Thickness(0, 0, 0, 8);
+            p4.Click += delegate { SetTsInputs(44, 51, 30, 42, 0, true, false); };
+
+            presets.Children.Add(p1);
+            presets.Children.Add(p2);
+            presets.Children.Add(p3);
+            presets.Children.Add(p4);
+            st.Children.Add(presets);
+
+            var valGrid = new UniformGrid { Columns = 2, Margin = new Thickness(0, 0, 0, 12) };
+            _txtPl1 = AddLabeledInput(valGrid, "Long Power PL1 Sustained (10–60 Watt)", "25", new Thickness(0, 0, 10, 10));
+            _txtPl2 = AddLabeledInput(valGrid, "Short Power PL2 Boost (15–70 Watt)", "44", new Thickness(10, 0, 0, 10));
+            _txtSstMin = AddLabeledInput(valGrid, "SpeedShift Min Multiplier (1–42x, mis. 30 = 3.0 GHz)", "1", new Thickness(0, 0, 10, 10));
+            _txtSstMax = AddLabeledInput(valGrid, "SpeedShift Max Multiplier (1–42x, 42 = 4.2 GHz)", "42", new Thickness(10, 0, 0, 10));
+            _txtTsEpp = AddLabeledInput(valGrid, "SpeedShift EPP (0 = Overclock, 35 = Harian, 80 = Hemat)", "35", new Thickness(0, 0, 10, 0));
+            st.Children.Add(valGrid);
+
+            _chkSyncMmio = CreateToggleRow(st,
+                "Sync MMIO (Wajib di ThinkPad T480s)",
+                "Menyamakan batas MMIO (yang defaultnya terkunci di 13W) agar mengikuti nilai PL1/PL2 baru.");
+            _chkSyncMmio.IsChecked = true;
+
+            _chkClampPl = CreateToggleRow(st,
+                "Clamp Power Limit (Matikan untuk Performa Maksimal)",
+                "Jika aktif, CPU boleh diturunkan di bawah base clock saat menyentuh PL1/PL2. Disarankan OFF.",
+                true);
+            _chkClampPl.IsChecked = false;
+
+            var actRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
+            var btnApplyRestart = CreateButton("Terapkan & Restart ThrottleStop", ModernTheme.AccentRed, ModernTheme.AccentRed);
+            btnApplyRestart.Click += delegate
+            {
+                string tsPath = _txtTsPath.Text.Trim();
+                int pl1 = ParseInt(_txtPl1.Text, 25);
+                int pl2 = ParseInt(_txtPl2.Text, 44);
+                int sstMin = ParseInt(_txtSstMin.Text, 1);
+                int sstMax = ParseInt(_txtSstMax.Text, 42);
+                int epp = ParseInt(_txtTsEpp.Text, 35);
+                bool syncMmio = _chkSyncMmio.IsChecked == true;
+                bool clamp = _chkClampPl.IsChecked == true;
+
+                RunBackgroundTask("Menerapkan ThrottleStop PL1/PL2 & Overclock...", ModernTheme.AccentRed, delegate(Action<int, string> report)
+                {
+                    _throttleStop.ExecutablePath = tsPath;
+                    report(35, "Menulis format hex MSR 0x610 ke ThrottleStop.ini...");
+                    string m1 = _throttleStop.WriteT480sConfig(pl1, pl2, sstMin, sstMax, epp, syncMmio, clamp);
+                    Thread.Sleep(220);
+                    report(75, "Memulai ulang ThrottleStop untuk mengaktifkan limit daya...");
+                    string m2 = _throttleStop.LaunchOrRestart();
+                    Dispatcher.BeginInvoke(new Action(delegate { Log(m1); Log(m2); }));
+                    return string.Format("ThrottleStop aktif: PL1={0}W, PL2={1}W, Mult={2}-{3}x!", pl1, pl2, sstMin, sstMax);
+                });
+            };
+
+            var btnSaveOnly = CreateButton("Simpan ke ThrottleStop.ini Saja", ModernTheme.BgCardElevated, ModernTheme.BorderHover);
+            btnSaveOnly.Margin = new Thickness(10, 0, 0, 0);
+            btnSaveOnly.Click += delegate
+            {
+                _throttleStop.ExecutablePath = _txtTsPath.Text.Trim();
+                Log(_throttleStop.WriteT480sConfig(
+                    ParseInt(_txtPl1.Text, 25),
+                    ParseInt(_txtPl2.Text, 44),
+                    ParseInt(_txtSstMin.Text, 1),
+                    ParseInt(_txtSstMax.Text, 42),
+                    ParseInt(_txtTsEpp.Text, 35),
+                    _chkSyncMmio.IsChecked == true,
+                    _chkClampPl.IsChecked == true));
+            };
+
+            actRow.Children.Add(btnApplyRestart);
+            actRow.Children.Add(btnSaveOnly);
+            st.Children.Add(actRow);
+
+            stack.Children.Add(card);
+            return stack;
+        }
+
+        private void SetTsInputs(int pl1, int pl2, int sstMin, int sstMax, int epp, bool syncMmio, bool clamp)
+        {
+            _txtPl1.Text = pl1.ToString();
+            _txtPl2.Text = pl2.ToString();
+            _txtSstMin.Text = sstMin.ToString();
+            _txtSstMax.Text = sstMax.ToString();
+            _txtTsEpp.Text = epp.ToString();
+            _chkSyncMmio.IsChecked = syncMmio;
+            _chkClampPl.IsChecked = clamp;
+        }
+
+        private TextBox AddLabeledInput(UniformGrid grid, string label, string defVal, Thickness margin)
+        {
+            var st = new StackPanel { Margin = margin };
+            st.Children.Add(new TextBlock { Text = label, FontSize = 12, Foreground = ModernTheme.TextSecondary, Margin = new Thickness(0, 0, 0, 5) });
+            var tb = new TextBox { Text = defVal };
+            st.Children.Add(tb);
+            grid.Children.Add(st);
+            return tb;
+        }
+
+        // ==================== PAGE 5: SYSTEM TWEAKS ====================
+        private UIElement BuildTweaksPage()
+        {
+            var stack = new StackPanel();
+            stack.Children.Add(CreatePageHeader(
+                "Optimasi Sistem, Service Background & Jaringan",
+                "Kurangi beban proses Windows yang tidak diperlukan dan optimalkan respons jaringan agar laptop terasa lebih ringan."));
+
+            var card = CreateGroupCard("Daftar Optimasi (Semua Dapat Dikembalikan ke Default)");
+            var st = (StackPanel)card.Child;
+
+            _chkTelemetry = CreateToggleRow(st,
+                "Matikan Telemetry Windows (DiagTrack)",
+                "Menghentikan pengiriman data diagnostik di background agar CPU dan aktivitas disk lebih ringan.");
+            _chkTelemetry.IsChecked = true;
+
+            _chkSysMain = CreateToggleRow(st,
+                "Matikan SysMain (Superfetch)",
+                "Mengurangi aktivitas baca/tulis SSD dan penggunaan RAM otomatis oleh Windows di background.");
+
+            _chkPowerThrottling = CreateToggleRow(st,
+                "Matikan Windows Power Throttling",
+                "Mencegah Windows membatasi performa aplikasi latar belakang saat meeting, streaming audio, atau gaming.");
+            _chkPowerThrottling.IsChecked = true;
+
+            _chkTcpNagle = CreateToggleRow(st,
+                "Optimasi Latensi Jaringan (Disable TCP Nagle)",
+                "Mengirim paket jaringan tanpa jeda antrean (TCPNoDelay & TcpAckFrequency) untuk menurunkan ping dan mempercepat respons browsing.");
+            _chkTcpNagle.IsChecked = true;
+
+            _chkGameMode = CreateToggleRow(st,
+                "Aktifkan Windows Game Mode",
+                "Memprioritaskan alokasi resource CPU dan Intel UHD 620 untuk aplikasi/game yang sedang dibuka.",
+                true);
+            _chkGameMode.IsChecked = true;
+
+            var btnRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 14, 0, 0) };
+            var btnApply = CreateButton("Terapkan Optimasi Terpilih", ModernTheme.AccentRed, ModernTheme.AccentRed);
+            btnApply.Click += delegate
+            {
+                bool tel = _chkTelemetry.IsChecked == true;
+                bool sysMain = _chkSysMain.IsChecked == true;
+                bool pwrThr = _chkPowerThrottling.IsChecked == true;
+                bool tcp = _chkTcpNagle.IsChecked == true;
+                bool game = _chkGameMode.IsChecked == true;
+
+                RunBackgroundTask("Menerapkan optimasi sistem & jaringan...", ModernTheme.AccentRed, delegate(Action<int, string> report)
+                {
+                    report(35, "Mengatur service background & Power Throttling...");
+                    Thread.Sleep(160);
+                    report(75, "Mengoptimalkan registry TCP/IP & Game Mode...");
+                    var logs = SystemTweaks.ApplyPerformanceTweaks(tel, sysMain, pwrThr, tcp, game);
+                    Dispatcher.BeginInvoke(new Action(delegate { foreach (var line in logs) Log(line); }));
+                    return "Optimasi sistem & jaringan berhasil diterapkan!";
+                });
+            };
+            var btnRestore = CreateButton("Kembalikan ke Default Windows", ModernTheme.BgCardElevated, ModernTheme.BorderHover);
+            btnRestore.Margin = new Thickness(10, 0, 0, 0);
+            btnRestore.Click += delegate
+            {
+                RunBackgroundTask("Mengembalikan pengaturan default Windows...", ModernTheme.AccentBlue, delegate(Action<int, string> report)
+                {
+                    report(50, "Memulihkan service & registry jaringan...");
+                    var logs = SystemTweaks.RestoreDefaults();
+                    Dispatcher.BeginInvoke(new Action(delegate { foreach (var line in logs) Log(line); }));
+                    return "Pengaturan default Windows dipulihkan!";
+                });
+            };
+            btnRow.Children.Add(btnApply);
+            btnRow.Children.Add(btnRestore);
+            st.Children.Add(btnRow);
+
+            stack.Children.Add(card);
+            return stack;
+        }
+
+        // ==================== SHARED UI HELPERS ====================
+        private UIElement CreatePageHeader(string title, string subtitle)
+        {
+            var st = new StackPanel { Margin = new Thickness(0, 0, 0, 18) };
+            st.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontSize = 20,
+                FontWeight = FontWeights.Bold,
+                Foreground = ModernTheme.TextPrimary
+            });
+            st.Children.Add(new TextBlock
+            {
+                Text = subtitle,
+                FontSize = 12.5,
+                Foreground = ModernTheme.TextSecondary,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 5, 0, 0),
+                LineHeight = 18
+            });
+            return st;
+        }
+
+        private Border CreateGroupCard(string title)
+        {
+            var card = new Border
+            {
+                Background = ModernTheme.BgCard,
+                BorderBrush = ModernTheme.BorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(18, 16, 18, 16),
+                Margin = new Thickness(0, 0, 0, 16)
+            };
+            var st = new StackPanel();
+            st.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontSize = 14,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.TextPrimary,
+                Margin = new Thickness(0, 0, 0, 12)
+            });
+            card.Child = st;
+            return card;
+        }
+
+        private StackPanel CreateSettingLabel(string title, string desc)
+        {
+            var st = new StackPanel { Margin = new Thickness(0, 0, 16, 0), VerticalAlignment = VerticalAlignment.Center };
+            st.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.TextPrimary
+            });
+            st.Children.Add(new TextBlock
+            {
+                Text = desc,
+                FontSize = 11.5,
+                Foreground = ModernTheme.TextSecondary,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 2, 0, 0)
+            });
+            return st;
+        }
+
+        private Grid CreateControlRow(StackPanel parent, string title, string desc)
+        {
+            var grid = new Grid { Margin = new Thickness(0, 6, 0, 10) };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.Children.Add(CreateSettingLabel(title, desc));
+            parent.Children.Add(grid);
+            parent.Children.Add(CreateDivider());
+            return grid;
+        }
+
+        private CheckBox CreateToggleRow(StackPanel parent, string title, string desc, bool isLast = false)
+        {
+            var grid = new Grid { Margin = new Thickness(0, 6, 0, 6) };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            grid.Children.Add(CreateSettingLabel(title, desc));
+
+            var chk = new CheckBox
+            {
+                Style = (Style)Resources["ToggleSwitch"],
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(chk, 1);
+            grid.Children.Add(chk);
+
+            parent.Children.Add(grid);
+            if (!isLast) parent.Children.Add(CreateDivider());
+            return chk;
+        }
+
+        private Border CreateDivider()
+        {
+            return new Border
+            {
+                Height = 1,
+                Background = ModernTheme.BorderSubtle,
+                Margin = new Thickness(0, 6, 0, 6),
+                Opacity = 0.6
+            };
+        }
+
+        private Button CreateButton(string text, SolidColorBrush bg, SolidColorBrush border)
+        {
+            return new Button
+            {
+                Content = text,
+                Style = (Style)Resources["ModernButton"],
+                Background = bg,
+                BorderBrush = border
+            };
+        }
+
+        // ==================== LOGIC, NOTIFICATIONS, SETTINGS & TRAY ====================
+        private void LoadSettingsToUi()
+        {
+            var areas = (MemoryArea)_settings.SelectedMemoryAreas;
+            _chkWorkingSet.IsChecked = (areas & MemoryArea.WorkingSet) != 0;
+            _chkStandby.IsChecked = (areas & MemoryArea.StandbyList) != 0;
+            _chkStandbyLow.IsChecked = (areas & MemoryArea.StandbyListLowPriority) != 0;
+            _chkModifiedPage.IsChecked = (areas & MemoryArea.ModifiedPageList) != 0;
+            _chkCombinedPage.IsChecked = (areas & MemoryArea.CombinedPageList) != 0;
+            _chkSystemCache.IsChecked = (areas & MemoryArea.SystemFileCache) != 0;
+            _chkModifiedFile.IsChecked = (areas & MemoryArea.ModifiedFileCache) != 0;
+            _chkRegistryCache.IsChecked = (areas & MemoryArea.RegistryCache) != 0;
+
+            _chkAutoClean.IsChecked = _settings.AutoCleanEnabled;
+            _txtInterval.Text = _settings.AutoCleanIntervalMinutes.ToString();
+            _txtThreshold.Text = _settings.AutoCleanThresholdPercent.ToString();
+            _txtExclusions.Text = _settings.ExcludedProcessesCsv;
+            _chkNotifyAuto.IsChecked = _settings.NotifyOnAutoClean;
+            _chkNotifyManual.IsChecked = _settings.NotifyOnManualClean;
+            _chkUseToast.IsChecked = _settings.UseModernToast;
+            _chkUseTrayBalloon.IsChecked = _settings.UseTrayBalloon;
+            _memoryEngine.SetExcludedProcesses(_settings.ExcludedProcessesCsv.Split(','));
+        }
+
+        private MemoryArea GetSelectedAreas()
+        {
+            MemoryArea areas = MemoryArea.None;
+            if (_chkWorkingSet.IsChecked == true) areas |= MemoryArea.WorkingSet;
+            if (_chkStandby.IsChecked == true) areas |= MemoryArea.StandbyList;
+            if (_chkStandbyLow.IsChecked == true) areas |= MemoryArea.StandbyListLowPriority;
+            if (_chkModifiedPage.IsChecked == true) areas |= MemoryArea.ModifiedPageList;
+            if (_chkCombinedPage.IsChecked == true) areas |= MemoryArea.CombinedPageList;
+            if (_chkSystemCache.IsChecked == true) areas |= MemoryArea.SystemFileCache;
+            if (_chkModifiedFile.IsChecked == true) areas |= MemoryArea.ModifiedFileCache;
+            if (_chkRegistryCache.IsChecked == true) areas |= MemoryArea.RegistryCache;
+            return areas;
+        }
+
+        private void SaveUiToSettings()
+        {
+            _settings.SelectedMemoryAreas = (int)GetSelectedAreas();
+            _settings.AutoCleanEnabled = _chkAutoClean.IsChecked == true;
+            _settings.AutoCleanIntervalMinutes = Math.Max(1, Math.Min(120, ParseInt(_txtInterval.Text, 5)));
+            _settings.AutoCleanThresholdPercent = Math.Max(30, Math.Min(95, ParseInt(_txtThreshold.Text, 75)));
+            _txtInterval.Text = _settings.AutoCleanIntervalMinutes.ToString();
+            _txtThreshold.Text = _settings.AutoCleanThresholdPercent.ToString();
+            _settings.ExcludedProcessesCsv = _txtExclusions.Text;
+            _settings.NotifyOnAutoClean = _chkNotifyAuto.IsChecked == true;
+            _settings.NotifyOnManualClean = _chkNotifyManual.IsChecked == true;
+            _settings.UseModernToast = _chkUseToast.IsChecked == true;
+            _settings.UseTrayBalloon = _chkUseTrayBalloon.IsChecked == true;
+            _memoryEngine.SetExcludedProcesses(_settings.ExcludedProcessesCsv.Split(','));
+            _settings.Save();
+        }
+
+        private static int ParseInt(string s, int fallback)
+        {
+            int val;
+            return int.TryParse(s, out val) ? val : fallback;
+        }
+
+        private void ShowCleanNotification(string trigger, double freedMb, uint beforePct, uint afterPct, double durationMs)
+        {
+            bool isAuto = trigger.IndexOf("Auto", StringComparison.OrdinalIgnoreCase) >= 0;
+            bool isTest = trigger.IndexOf("Tes", StringComparison.OrdinalIgnoreCase) >= 0;
+
+            if (!isTest)
+            {
+                if (isAuto && _chkNotifyAuto.IsChecked != true) return;
+                if (!isAuto && _chkNotifyManual.IsChecked != true) return;
+            }
+
+            string title = isAuto ? "ATunnerCode • Auto-Clean Background" : "ATunnerCode • Pembersihan RAM";
+            string mainMsg = string.Format("RAM dibebaskan {0:0.0} MB ({1}% -> {2}%)", freedMb, beforePct, afterPct);
+            string meta = isAuto
+                ? string.Format("Dipicu otomatis (ambang >= {0}%, jeda {1} mnt) • {2:0} ms",
+                    ParseInt(_txtThreshold.Text, 75), ParseInt(_txtInterval.Text, 5), durationMs)
+                : string.Format("Pemicu: {0} • Selesai dalam {1:0} ms", trigger, durationMs);
+
+            if (_chkUseToast.IsChecked == true)
+            {
+                var toast = new ToastWindow(title, mainMsg, meta, ModernTheme.AccentGreen, delegate { ShowFromTray(); });
+                toast.Show();
+            }
+
+            if (_chkUseTrayBalloon.IsChecked == true && _trayIcon != null)
+            {
+                _trayIcon.ShowBalloonTip(3500, title, mainMsg + Environment.NewLine + meta, WinForms.ToolTipIcon.Info);
+            }
+        }
+
+        private void SetupTray()
+        {
+            var menu = new WinForms.ContextMenuStrip();
+            menu.Items.Add("Buka ATunnerCode", null, delegate { ShowFromTray(); });
+            menu.Items.Add("Bersihkan RAM Sekarang", null, delegate { RunMemoryCleanAsync("Tray"); });
+            menu.Items.Add(new WinForms.ToolStripSeparator());
+            menu.Items.Add("Mode: Hemat Baterai", null, delegate { ApplyPowerProfileAsync(T480sProfile.BatteryEco); });
+            menu.Items.Add("Mode: Harian Seimbang", null, delegate { ApplyPowerProfileAsync(T480sProfile.BalancedDaily); });
+            menu.Items.Add("Mode: Performa / Gaming", null, delegate { ApplyPowerProfileAsync(T480sProfile.PerformanceGaming); });
+            menu.Items.Add("Mode: Overclock Sustained", null, delegate { ApplyPowerProfileAsync(T480sProfile.OverclockSustained); });
+            menu.Items.Add(new WinForms.ToolStripSeparator());
+            menu.Items.Add("Keluar", null, delegate
+            {
+                _isExiting = true;
+                _trayIcon.Visible = false;
+                Application.Current.Shutdown();
+            });
+
+            Drawing.Icon trayIco = null;
+            try
+            {
+                trayIco = Drawing.Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetExecutingAssembly().Location);
+            }
+            catch { }
+
+            _trayIcon = new WinForms.NotifyIcon
+            {
+                Icon = trayIco ?? Drawing.SystemIcons.Application,
+                Text = "ATunnerCode",
+                ContextMenuStrip = menu,
+                Visible = true
+            };
+            _trayIcon.DoubleClick += delegate { ShowFromTray(); };
+        }
+
+        private void ShowFromTray()
+        {
+            Show();
+            WindowState = WindowState.Normal;
+            Activate();
+        }
+
+        protected override void OnClosing(CancelEventArgs e)
+        {
+            if (!_isExiting && _settings.MinimizeToTray)
+            {
+                e.Cancel = true;
+                Hide();
+                if (_trayIcon != null)
+                    _trayIcon.ShowBalloonTip(2000, "ATunnerCode Berjalan di Background",
+                        string.Format("Auto-Clean RAM aktif (Ambang >= {0}% tiap {1} menit).",
+                            ParseInt(_txtThreshold.Text, 75), ParseInt(_txtInterval.Text, 5)),
+                        WinForms.ToolTipIcon.Info);
+                return;
+            }
+            if (_trayIcon != null) _trayIcon.Visible = false;
+            base.OnClosing(e);
+        }
+
+        private void StartMonitor()
+        {
+            _monitorTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            _monitorTimer.Tick += delegate { UpdateTelemetryAndAutoClean(); };
+            _monitorTimer.Start();
+            UpdateTelemetryAndAutoClean();
+        }
+
+        private void UpdateTelemetryAndAutoClean()
+        {
+            var snap = MemoryEngine.GetSnapshot();
+            SolidColorBrush statusBrush = snap.LoadPercent >= 80
+                ? ModernTheme.AccentRed
+                : (snap.LoadPercent >= 60 ? ModernTheme.AccentAmber : ModernTheme.AccentGreen);
+
+            _txtSideRamPct.Text = snap.LoadPercent + "%";
+            _txtSideRamPct.Foreground = statusBrush;
+            _txtSideRamDetail.Text = string.Format("{0:0.0} / {1:0.0} GB terpakai", snap.UsedGB, snap.TotalGB);
+            _sideRamFill.Background = statusBrush;
+            double trackW = _sideRamTrack.ActualWidth > 0 ? _sideRamTrack.ActualWidth : 200;
+            _sideRamFill.Width = trackW * Math.Min(100, snap.LoadPercent) / 100.0;
+
+            _txtDashRamBig.Text = string.Format("{0:0.0} / {1:0.0} GB", snap.UsedGB, snap.TotalGB);
+            _txtDashRamBig.Foreground = statusBrush;
+            _txtDashRamSub.Text = string.Format("{0}% terpakai • {1:0.0} GB bebas", snap.LoadPercent, snap.AvailableGB);
+            _dashRamFill.Background = statusBrush;
+            double dashTrackW = _dashRamTrack.ActualWidth > 0 ? _dashRamTrack.ActualWidth : 180;
+            _dashRamFill.Width = dashTrackW * Math.Min(100, snap.LoadPercent) / 100.0;
+
+            bool autoOn = _chkAutoClean.IsChecked == true;
+            _txtDashAutoBig.Text = autoOn ? "Aktif (Background)" : "Nonaktif";
+            _txtDashAutoBig.Foreground = autoOn ? ModernTheme.AccentGreen : ModernTheme.TextMuted;
+            string lastInfo = _lastAutoClean == DateTime.MinValue
+                ? "Belum berjalan"
+                : string.Format("Terakhir {0:HH:mm} (-{1:0} MB)", _lastAutoClean, _lastFreedMb);
+            _txtDashAutoSub.Text = autoOn
+                ? string.Format(">= {0}% tiap {1} mnt • {2}", ParseInt(_txtThreshold.Text, 75), ParseInt(_txtInterval.Text, 5), lastInfo)
+                : "Pembersihan manual saja";
+
+            if (_trayIcon != null)
+                _trayIcon.Text = string.Format("ATunnerCode | RAM: {0}% ({1:0.0}/{2:0.0} GB)", snap.LoadPercent, snap.UsedGB, snap.TotalGB);
+
+            if (autoOn && !_isBusy)
+            {
+                int thr = ParseInt(_txtThreshold.Text, 75);
+                int interval = ParseInt(_txtInterval.Text, 5);
+                TimeSpan sinceLast = DateTime.Now - _lastAutoClean;
+                if (snap.LoadPercent >= (uint)thr && sinceLast.TotalMinutes >= interval)
+                {
+                    _lastAutoClean = DateTime.Now;
+                    RunMemoryCleanAsync("Auto-Threshold");
+                }
+            }
+        }
+
+        private void RunMemoryCleanAsync(string trigger)
+        {
+            SaveUiToSettings();
+            MemoryArea areas = GetSelectedAreas();
+            if (areas == MemoryArea.None)
+            {
+                Log("Pilih minimal satu area memori di menu Pembersih RAM.");
+                return;
+            }
+
+            RunBackgroundTask("Memulai pembersihan RAM...", ModernTheme.AccentRed, delegate(Action<int, string> report)
+            {
+                var res = _memoryEngine.Optimize(areas, report);
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    _lastAutoClean = DateTime.Now;
+                    _lastFreedMb = res.FreedMB;
+                    _txtLastCleanSummary.Text = string.Format("Terakhir dibersihkan: {0:HH:mm:ss} ({1}) — Bebas {2:0.0} MB ({3}% -> {4}%)",
+                        _lastAutoClean, trigger, res.FreedMB, res.Before.LoadPercent, res.After.LoadPercent);
+                    Log(string.Format("[{0}] Selesai {1:0}ms | RAM Dibebaskan: {2:0.0} MB ({3}% -> {4}%)",
+                        trigger, res.Duration.TotalMilliseconds, res.FreedMB,
+                        res.Before.LoadPercent, res.After.LoadPercent));
+                    if (res.Errors.Count > 0)
+                        Log("Catatan: " + string.Join("; ", res.Errors));
+
+                    ShowCleanNotification(trigger, res.FreedMB, res.Before.LoadPercent, res.After.LoadPercent, res.Duration.TotalMilliseconds);
+                }));
+                return string.Format("Pembersihan RAM selesai — {0:0.0} MB dibebaskan ({1}% -> {2}%)",
+                    res.FreedMB, res.Before.LoadPercent, res.After.LoadPercent);
+            });
+        }
+
+        private void ApplyPowerProfileAsync(T480sProfile profile)
+        {
+            SolidColorBrush accent = profile == T480sProfile.BatteryEco
+                ? ModernTheme.AccentGreen
+                : (profile == T480sProfile.BalancedDaily ? ModernTheme.AccentBlue : ModernTheme.AccentRed);
+
+            RunBackgroundTask("Menyiapkan profil performa ATunnerCode...", accent, delegate(Action<int, string> report)
+            {
+                report(25, "Mengatur Turbo Boost & SpeedShift EPP CPU...");
+                Thread.Sleep(160);
+                report(60, "Mengatur daya Intel UHD 620, PCIe ASPM & Cooling...");
+                var logs = _powerTuner.ApplyProfile(profile);
+
+                if (profile == T480sProfile.OverclockSustained && _throttleStop.IsAvailable)
+                {
+                    report(82, "Membuka batas daya ThrottleStop PL1 44W / PL2 51W...");
+                    string m1 = _throttleStop.WriteT480sConfig(44, 51, 30, 42, 0, true, false);
+                    string m2 = _throttleStop.LaunchOrRestart();
+                    logs.Add(m1);
+                    logs.Add(m2);
+                }
+                else
+                {
+                    Thread.Sleep(160);
+                }
+
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    foreach (var line in logs) Log(line);
+                    foreach (var kv in _modeCards)
+                    {
+                        kv.Value.BorderBrush = (kv.Key == profile) ? accent : ModernTheme.BorderSubtle;
+                        kv.Value.BorderThickness = (kv.Key == profile) ? new Thickness(1.5) : new Thickness(1);
+                    }
+                }));
+                return string.Format("Profil [{0}] berhasil diterapkan!", profile);
+            }, delegate
+            {
+                _txtDashPowerBig.Text = PowerTuner.GetActiveSchemeName();
+            });
+        }
+
+        private void RunQuickOptimizeAsync()
+        {
+            SaveUiToSettings();
+            MemoryArea areas = GetSelectedAreas();
+            if (areas == MemoryArea.None)
+                areas = MemoryArea.WorkingSet | MemoryArea.StandbyList | MemoryArea.ModifiedPageList | MemoryArea.CombinedPageList;
+
+            RunBackgroundTask("Menjalankan Optimasi Instan 1-Klik...", ModernTheme.AccentRed, delegate(Action<int, string> report)
+            {
+                var res = _memoryEngine.Optimize(areas, delegate(int pct, string msg)
+                {
+                    report((int)(pct * 0.65), msg);
+                });
+                report(80, "Mengaktifkan Mode Harian Seimbang (CPU & UHD 620)...");
+                var pLogs = _powerTuner.ApplyProfile(T480sProfile.BalancedDaily);
+
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    _lastAutoClean = DateTime.Now;
+                    _lastFreedMb = res.FreedMB;
+                    _txtLastCleanSummary.Text = string.Format("Terakhir dibersihkan: {0:HH:mm:ss} (Optimasi Cepat) — Bebas {1:0.0} MB",
+                        _lastAutoClean, res.FreedMB);
+                    Log(string.Format("[Optimasi Cepat] RAM Dibebaskan: {0:0.0} MB ({1}% -> {2}%)",
+                        res.FreedMB, res.Before.LoadPercent, res.After.LoadPercent));
+                    foreach (var line in pLogs) Log(line);
+                    ShowCleanNotification("Optimasi Cepat", res.FreedMB, res.Before.LoadPercent, res.After.LoadPercent, res.Duration.TotalMilliseconds);
+                }));
+                return string.Format("Optimasi selesai — {0:0.0} MB dibebaskan & Mode Seimbang aktif!", res.FreedMB);
+            }, delegate
+            {
+                _txtDashPowerBig.Text = PowerTuner.GetActiveSchemeName();
+            });
+        }
+
+        private void Log(string message)
+        {
+            string line = string.Format("[{0:HH:mm:ss}] {1}", DateTime.Now, message);
+            if (_txtLog != null)
+            {
+                _txtLog.AppendText(line + Environment.NewLine);
+                _txtLog.ScrollToEnd();
+            }
+        }
+    }
+}

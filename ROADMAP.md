@@ -1,0 +1,121 @@
+# Roadmap & Rancangan Arsitektur Open-Source (Universal Laptop Tuner + AI Advisor)
+
+Dokumen ini merangkum rancangan pengembangan jangka panjang dari **ThinkPad T480s Tuner** menjadi aplikasi Windows **open-source universal** yang dapat mendeteksi perangkat keras laptop apa pun secara otomatis, memahami konteks aktivitas pengguna melalui *screen time* lokal, dan memberikan rekomendasi tuning cerdas menggunakan **Gemini API**.
+
+---
+
+## 1. Visi & Prinsip Desain Open-Source
+
+- **Privacy-First & Local-First:** Data aktivitas (*screen time*) dan profil hardware diproses serta disimpan secara lokal (SQLite/JSON). Tidak ada pengiriman data tanpa izin eksplisit pengguna, tidak ada *keylogger*, dan tidak ada *screenshot*.
+- **BYOK (Bring Your Own Key) untuk Gemini API:** Pengguna memasukkan API key Gemini mereka sendiri (tersimpan terenkripsi via Windows DPAPI `ProtectedData`), sehingga proyek open-source tidak menanggung biaya server pusat.
+- **Safety Guardrails (Anti-Brick):** AI hanya boleh merekomendasikan preset dan parameter yang sudah divalidasi oleh batas aman hardware (*hardware capability profile*) — bukan mengeksekusi nilai bebas ke MSR/registry secara mentah.
+- **Modular Vendor Providers:** Setiap keluarga CPU/GPU/OEM diisolasi dalam adapter terpisah agar kontributor komunitas mudah menambahkan dukungan laptop baru.
+
+---
+
+## 2. Empat Pilar Arsitektur Masa Depan
+
+```
+┌────────────────────────────────────────────────────────────────────┐
+│                        WPF Fluent Desktop UI                       │
+│  Dashboard • Hardware Info • Screen Time Insights • AI Advisor     │
+└───────────────────────────────┬────────────────────────────────────┘
+                                │
+        ┌───────────────────────┼───────────────────────┐
+        ▼                       ▼                       ▼
+┌───────────────┐      ┌────────────────┐      ┌─────────────────────┐
+│   Hardware    │      │  Screen Time   │      │  Gemini AI Advisor  │
+│  Auto-Detect  │      │ Context Engine │      │  (Interactions API) │
+└───────┬───────┘      └───────┬────────┘      └──────────┬──────────┘
+        │                      │                          │
+        └──────────────────────┼──────────────────────────┘
+                               ▼
+┌────────────────────────────────────────────────────────────────────┐
+│                    Unified Tuning Engine Layer                     │
+│  • MemoryEngine (Win32 NT Native)                                  │
+│  • PowerPlanProvider (powercfg / EPP / Turbo / iGPU)               │
+│  • VendorAdapter: Intel | AMD Ryzen | NVIDIA/AMD dGPU | OEM EC     │
+└────────────────────────────────────────────────────────────────────┘
+```
+
+### Pilar A — Universal Hardware Auto-Detection Engine
+Saat ini fondasi awal sudah mulai dibangun di [HardwareProfiler.cs](T480sTuner/Core/HardwareProfiler.cs). Pada versi universal, modul ini diperluas menjadi `HardwareCapabilityProfile`:
+1. **CPU Fingerprinting (CPUID / WMI / Registry):**
+   - Mendeteksi vendor & generasi: *Intel Core 6th–14th Gen / Core Ultra*, *AMD Ryzen 3000–8000 / AI 300*.
+   - Menentukan kapabilitas tuning otomatis:
+     - Apakah mendukung *Undervolt FIVR* atau terkunci *Plundervolt*?
+     - Apakah mendukung kontrol TDP (*Intel PL1/PL2* via ThrottleStop/MMIO atau *AMD STAPM/PPT* via `RyzenAdj`)?
+     - Apakah mendukung *SpeedShift EPP* vs *AMD CPPC*.
+2. **GPU & Display Detection:**
+   - Mendeteksi iGPU (*Intel UHD/Iris Xe/Arc*, *AMD Radeon*) dan dGPU (*NVIDIA RTX/GTX*, *AMD RX*).
+   - Mengaktifkan opsi spesifik vendor secara dinamis (mis. *Intel DPST* hanya muncul jika ada Intel iGPU; *NVIDIA PowerMizer* muncul jika ada dGPU NVIDIA).
+3. **Cooling & Power Headroom Awareness:**
+   - Membaca kapasitas RAM, kecepatan RAM (MHz), status baterai/AC, dan profil termal dasar laptop (ultrabook tipis 15W vs laptop gaming 45W+).
+
+### Pilar B — Privacy-First Screen Time & Activity Context Tracker
+Mengapa *screen time* penting? Karena kebutuhan laptop saat **mengetik dokumen/coding** berbeda jauh dengan saat **gaming 3D** atau **rendering video**.
+1. **Cara Kerja Teknis (Ringan & Tanpa Invasi Privasi):**
+   - Menggunakan Win32 `GetForegroundWindow()` + `GetWindowThreadProcessId()` + `GetLastInputInfo()` setiap 5 detik (beban CPU < 0.1%).
+   - **Hanya mencatat:** nama proses (`Code.exe`, `valorant.exe`, `chrome.exe`), durasi aktif, status AC/Baterai, dan kategori — **bukan** isi teks, URL penuh, atau isi layar.
+2. **Kategori Aktivitas Otomatis (Rule-Based Lokal):**
+   - `Work / Coding`: IDE (`Code`, `devenv`, `idea64`), Office, Terminal, Figma.
+   - `Gaming / 3D`: Game launcher & engine (`DirectX`/`Vulkan` fullscreen processes).
+   - `Media / Browsing`: Browser, video player, meeting app (`Zoom`, `Teams`, `Discord`).
+   - `Idle`: Tidak ada input mouse/keyboard > 3 menit.
+3. **Agregasi Harian/Mingguan:**
+   - Disimpan ke database lokal (`SQLite` / JSON ringkas) berupa ringkasan harian, misalnya:
+     `"7 hari terakhir: 62% Work/Coding (rata-rata di baterai), 28% Gaming (malam hari di charger), 10% Browsing"`.
+
+### Pilar C — Integrasi Gemini API (Smart Preset Advisor)
+Menggunakan **Gemini Interactions API** (`POST https://generativelanguage.googleapis.com/v1beta/interactions`) dengan **Structured Output (`response_format`)** agar jawaban AI selalu terstruktur, aman, dan bisa langsung diterapkan ke tombol UI:
+
+1. **Input Konteks ke Gemini (Ringkas & Hemat Token):**
+   - Profil Hardware terdeteksi (Model laptop, CPU, GPU, RAM, status AC/Baterai).
+   - Ringkasan *Screen Time* 7 hari terakhir + aktivitas dominan saat ini.
+   - Kondisi sistem terkini (RAM Usage %, suhu/power limit aktif).
+2. **Konfigurasi Request (`response_format` JSON Schema):**
+   ```json
+   {
+     "model": "gemini-3.8-flash",
+     "input": "...",
+     "response_format": {
+       "type": "text",
+       "mime_type": "application/json",
+       "schema": {
+         "type": "object",
+         "properties": {
+           "recommended_mode": { "type": "string" },
+           "suggested_pl1_watts": { "type": "integer" },
+           "suggested_pl2_watts": { "type": "integer" },
+           "suggested_epp": { "type": "integer" },
+           "ram_auto_clean_threshold_pct": { "type": "integer" },
+           "reasoning_id": { "type": "string" },
+           "safety_notes": { "type": "array", "items": { "type": "string" } }
+         }
+       }
+     }
+   }
+   ```
+3. **Contoh Output Terstruktur:**
+   ```json
+   {
+     "recommended_mode": "BalancedDaily",
+     "suggested_pl1_watts": 25,
+     "suggested_pl2_watts": 44,
+     "suggested_epp": 35,
+     "ram_auto_clean_threshold_pct": 75,
+     "reasoning_id": "Aktivitas Anda didominasi coding (62%) dan sering berpindah ke mode baterai. Mode Balanced 25W/44W dengan EPP 35 menjaga kompilasi cepat tanpa mengorbankan suhu dan baterai.",
+     "safety_notes": [
+       "Pastikan charger terhubung jika ingin beralih ke mode Overclock 44W/51W."
+     ]
+   }
+   ```
+3. **Mode Penggunaan AI:**
+   - **On-Demand Advisor:** Tombol *"Minta Rekomendasi AI"* yang menampilkan penjelasan alasan dan tombol *"Terapkan Saran AI"*.
+   - **Auto-Switch Opsional:** Jika pengguna mengizinkan, aplikasi dapat berpindah profil otomatis ketika mendeteksi transisi pola (mis. saat masuk sesi gaming di charger vs kembali bekerja di baterai).
+
+### Pilar D — Rencana Rilis Open-Source
+1. **Fase 1 (Selesai / Berjalan):** Tuning khusus **ThinkPad T480s (i7-8650U + UHD 620)** + integrasi engine native **WinMemoryCleaner** + integrasi **ThrottleStop 9.6** + UI WPF modern.
+2. **Fase 2 (Deteksi Hardware Universal):** Refactor ke proyek SDK-style `.NET 8` / WPF modern (atau self-contained single-file) dengan adapter `IHardwareDetector` dan `IVendorTuner` (Intel / AMD / OEM).
+3. **Fase 3 (Screen Time Engine):** Layanan tracker foreground + grafik ringkasan harian di tab baru *Activity & Insights*.
+4. **Fase 4 (Gemini API Advisor & Rilis GitHub):** Integrasi Gemini Interactions API (BYOK), unit test lengkap, CI GitHub Actions, dokumentasi kontributor (`CONTRIBUTING.md`), dan lisensi **MIT** agar bebas digunakan dan dikembangkan oleh komunitas.
