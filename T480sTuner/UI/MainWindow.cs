@@ -22,15 +22,29 @@ namespace T480sTuner.UI
         private readonly MemoryEngine _memoryEngine = new MemoryEngine();
         private readonly PowerTuner _powerTuner = new PowerTuner();
         private readonly ThrottleStopHelper _throttleStop = new ThrottleStopHelper();
+        private readonly CpuMonitor _cpuMonitor = new CpuMonitor();
         private readonly AppSettings _settings;
         private readonly HardwareProfile _hardware;
 
         private WinForms.NotifyIcon _trayIcon;
         private DispatcherTimer _monitorTimer;
         private DateTime _lastAutoClean = DateTime.MinValue;
+        private DateTime _lastPowerSync = DateTime.MinValue;
         private double _lastFreedMb = 0;
         private bool _isExiting;
         private bool _isBusy;
+        private bool _isSyncingPower;
+
+        // Live CPU Chart History & Before/After Comparison
+        private const int MaxCpuSamples = 36;
+        private readonly List<double> _cpuGhzHistory = new List<double>();
+        private readonly List<double> _cpuLoadHistory = new List<double>();
+        private double _latestCpuGhz = 0;
+        private double _latestCpuLoad = 0;
+        private string _currentModeName = "Memeriksa...";
+        private string _beforeCompareText = "";
+        private T480sProfile? _activeProfile = null;
+        private readonly Dictionary<T480sProfile, double> _measuredProfileGhz = new Dictionary<T480sProfile, double>();
 
         // Navigation
         private readonly List<Border> _navItems = new List<Border>();
@@ -45,7 +59,7 @@ namespace T480sTuner.UI
         private Grid _progressTrack;
         private RotateTransform _spinnerRotate;
 
-        // Live Telemetry
+        // Live Telemetry UI
         private TextBlock _txtSideRamPct;
         private TextBlock _txtSideRamDetail;
         private Border _sideRamFill;
@@ -56,11 +70,21 @@ namespace T480sTuner.UI
         private Border _dashRamFill;
         private Grid _dashRamTrack;
         private TextBlock _txtDashPowerBig;
+        private TextBlock _txtDashPowerSub;
         private TextBlock _txtDashAutoBig;
         private TextBlock _txtDashAutoSub;
 
-        // Active mode card borders
+        // CPU Graph UI
+        private TextBlock _txtCpuLiveStats;
+        private TextBlock _txtCpuCompareBadge;
+        private Canvas _cpuChartCanvas;
+        private Polyline _cpuGhzLine;
+        private Polygon _cpuGhzArea;
+        private Polyline _cpuLoadLine;
+
+        // Mode Cards UI
         private readonly Dictionary<T480sProfile, Border> _modeCards = new Dictionary<T480sProfile, Border>();
+        private readonly Dictionary<T480sProfile, TextBlock> _modeMeasuredLabels = new Dictionary<T480sProfile, TextBlock>();
 
         // RAM & Notification Controls
         private CheckBox _chkWorkingSet;
@@ -119,6 +143,7 @@ namespace T480sTuner.UI
                 _throttleStop.ExecutablePath = _settings.ThrottleStopPath;
 
             _hardware = HardwareProfiler.Detect();
+            _cpuMonitor.Sample();
 
             Resources.MergedDictionaries.Add(ModernTheme.CreateResources());
             BuildWindow();
@@ -148,10 +173,10 @@ namespace T480sTuner.UI
         private void BuildWindow()
         {
             Title = "ATunnerCode — Hardware & RAM Optimizer";
-            Width = 1120;
-            Height = 780;
+            Width = 1140;
+            Height = 800;
             MinWidth = 980;
-            MinHeight = 660;
+            MinHeight = 680;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Background = ModernTheme.BgCanvas;
             Foreground = ModernTheme.TextPrimary;
@@ -184,7 +209,7 @@ namespace T480sTuner.UI
             rightShell.RowDefinitions.Add(new RowDefinition { Height = new GridLength(54) });
             rightShell.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             rightShell.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            rightShell.RowDefinitions.Add(new RowDefinition { Height = new GridLength(112) });
+            rightShell.RowDefinitions.Add(new RowDefinition { Height = new GridLength(108) });
 
             var topBar = BuildTopBar();
             Grid.SetRow(topBar, 0);
@@ -198,7 +223,7 @@ namespace T480sTuner.UI
             {
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                Padding = new Thickness(28, 22, 28, 22)
+                Padding = new Thickness(28, 20, 28, 20)
             };
             var pageHost = new Grid();
             _pages.Add(BuildDashboardPage());
@@ -497,7 +522,7 @@ namespace T480sTuner.UI
             dock.Children.Add(bottomCard);
 
             var navList = new StackPanel { Margin = new Thickness(12, 4, 12, 4) };
-            navList.Children.Add(CreateNavItem(0, UiIcons.Dashboard, "Dashboard & Preset", "Mode cepat & Overclock"));
+            navList.Children.Add(CreateNavItem(0, UiIcons.Dashboard, "Dashboard & Preset", "Grafik CPU & mode cepat"));
             navList.Children.Add(CreateNavItem(1, UiIcons.Memory, "Pembersih RAM", "Auto-clean & notifikasi"));
             navList.Children.Add(CreateNavItem(2, UiIcons.Cpu, "CPU & UHD 620", "Frekuensi, suhu & layar"));
             navList.Children.Add(CreateNavItem(3, UiIcons.Bolt, "TDP, PL1/PL2 & OC", "ThrottleStop 9.6 & Boost"));
@@ -624,7 +649,7 @@ namespace T480sTuner.UI
             });
             badgeStack.Children.Add(new TextBlock
             {
-                Text = "Background Ready",
+                Text = "Live Telemetry",
                 FontSize = 11.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = ModernTheme.AccentGreen
@@ -714,71 +739,79 @@ namespace T480sTuner.UI
             var stack = new StackPanel();
             stack.Children.Add(CreatePageHeader(
                 "Dashboard ATunnerCode",
-                string.Format("Platform terdeteksi: {0}. Pantau kondisi RAM, status background cleaner, dan pilih profil performa sesuai kebutuhan Anda.", _hardware.PlatformClass)));
+                string.Format("Platform terdeteksi: {0}. Pantau frekuensi CPU secara real-time serta perbedaan performa sebelum & sesudah memilih preset.", _hardware.PlatformClass)));
 
-            var statusGrid = new UniformGrid { Columns = 3, Margin = new Thickness(0, 0, 0, 22) };
+            // 1. 3-Column Status Cards
+            var statusGrid = new UniformGrid { Columns = 3, Margin = new Thickness(0, 0, 0, 14) };
 
-            // RAM Metric Card with inline progress track
-            _txtDashRamBig = new TextBlock { Text = "-- / -- GB", FontSize = 18, FontWeight = FontWeights.Bold, Foreground = ModernTheme.AccentGreen };
-            _txtDashRamSub = new TextBlock { Text = "Memuat status memori...", FontSize = 12, Foreground = ModernTheme.TextSecondary, Margin = new Thickness(0, 4, 0, 8) };
+            _txtDashRamBig = new TextBlock { Text = "-- / -- GB", FontSize = 17, FontWeight = FontWeights.Bold, Foreground = ModernTheme.AccentGreen };
+            _txtDashRamSub = new TextBlock { Text = "Memuat status memori...", FontSize = 11.5, Foreground = ModernTheme.TextSecondary, Margin = new Thickness(0, 4, 0, 8) };
             _dashRamTrack = new Grid { Height = 5 };
             _dashRamTrack.Children.Add(new Border { Background = ModernTheme.BgInput, CornerRadius = new CornerRadius(2.5) });
             _dashRamFill = new Border { Background = ModernTheme.AccentGreen, CornerRadius = new CornerRadius(2.5), HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
             _dashRamTrack.Children.Add(_dashRamFill);
-            var ramCard = CreateMetricCard("Kondisi RAM", _txtDashRamBig, _txtDashRamSub, new Thickness(0, 0, 10, 0));
+            var ramCard = CreateMetricCard("Kondisi RAM", _txtDashRamBig, _txtDashRamSub, new Thickness(0, 0, 8, 0));
             ((StackPanel)ramCard.Child).Children.Add(_dashRamTrack);
             statusGrid.Children.Add(ramCard);
 
-            _txtDashPowerBig = new TextBlock { Text = PowerTuner.GetActiveSchemeName(), FontSize = 18, FontWeight = FontWeights.Bold, Foreground = ModernTheme.AccentBlue, TextTrimming = TextTrimming.CharacterEllipsis };
-            var pSub = new TextBlock { Text = "Turbo Boost, EPP & Intel UHD 620", FontSize = 12, Foreground = ModernTheme.TextSecondary, Margin = new Thickness(0, 4, 0, 0) };
-            statusGrid.Children.Add(CreateMetricCard("Power Plan Aktif", _txtDashPowerBig, pSub, new Thickness(5, 0, 5, 0)));
+            _txtDashPowerBig = new TextBlock { Text = "Mendeteksi...", FontSize = 17, FontWeight = FontWeights.Bold, Foreground = ModernTheme.AccentBlue, TextTrimming = TextTrimming.CharacterEllipsis };
+            _txtDashPowerSub = new TextBlock { Text = "Membaca pengaturan power aktif...", FontSize = 11.5, Foreground = ModernTheme.TextSecondary, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap };
+            statusGrid.Children.Add(CreateMetricCard("Power Plan Aktif (Real-Time)", _txtDashPowerBig, _txtDashPowerSub, new Thickness(4, 0, 4, 0)));
 
-            _txtDashAutoBig = new TextBlock { Text = "Aktif", FontSize = 18, FontWeight = FontWeights.Bold, Foreground = ModernTheme.AccentAmber };
-            _txtDashAutoSub = new TextBlock { Text = "Menunggu threshold...", FontSize = 12, Foreground = ModernTheme.TextSecondary, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap };
-            statusGrid.Children.Add(CreateMetricCard("Auto-Cleaner & Notif", _txtDashAutoBig, _txtDashAutoSub, new Thickness(10, 0, 0, 0)));
+            _txtDashAutoBig = new TextBlock { Text = "Aktif", FontSize = 17, FontWeight = FontWeights.Bold, Foreground = ModernTheme.AccentAmber };
+            _txtDashAutoSub = new TextBlock { Text = "Menunggu threshold...", FontSize = 11.5, Foreground = ModernTheme.TextSecondary, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap };
+            statusGrid.Children.Add(CreateMetricCard("Auto-Cleaner & Notif", _txtDashAutoBig, _txtDashAutoSub, new Thickness(8, 0, 0, 0)));
 
             stack.Children.Add(statusGrid);
 
+            // 2. Live CPU Frequency & Load Graph Card with Before/After Comparison
+            stack.Children.Add(BuildCpuGraphCard());
+
+            // 3. Preset Cards with Mini Comparison Bars
             stack.Children.Add(new TextBlock
             {
-                Text = "Pilih Mode Performa",
-                FontSize = 15,
+                Text = "Pilih Mode Performa & Bandingkan Hasil CPU",
+                FontSize = 14.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = ModernTheme.TextPrimary,
-                Margin = new Thickness(0, 0, 0, 12)
+                Margin = new Thickness(0, 0, 0, 10)
             });
 
-            var modeGrid = new UniformGrid { Columns = 2, Margin = new Thickness(0, 0, 0, 18) };
+            var modeGrid = new UniformGrid { Columns = 2, Margin = new Thickness(0, 0, 0, 16) };
             modeGrid.Children.Add(CreateModeCard(
                 T480sProfile.BatteryEco,
                 UiIcons.Battery, "Cool & Quiet", ModernTheme.AccentGreen,
                 "Hemat Baterai",
-                "Ideal tanpa charger. Mematikan Turbo Boost agar suhu laptop adem, kipas senyap, dan daya tahan baterai maksimal.",
+                "Mematikan Turbo Boost (Max 85%, EPP 70). Suhu adem, kipas senyap, baterai awet.",
                 "Terapkan Hemat Baterai",
+                0.42, 0.95,
                 new Thickness(0, 0, 8, 12)));
 
             modeGrid.Children.Add(CreateModeCard(
                 T480sProfile.BalancedDaily,
                 UiIcons.Balance, "Rekomendasi", ModernTheme.AccentBlue,
                 "Harian Seimbang",
-                "Ideal untuk kerja kantoran, browsing, & coding. Turbo Boost aktif cerdas hanya saat dibutuhkan sehingga tetap responsif & adem.",
+                "Turbo Efficient (EPP 35, UHD Balanced). Responsif saat kerja/coding & tetap adem.",
                 "Terapkan Seimbang",
+                0.70, 0.72,
                 new Thickness(8, 0, 0, 12)));
 
             modeGrid.Children.Add(CreateModeCard(
                 T480sProfile.PerformanceGaming,
                 UiIcons.Spark, "Max UHD 620", ModernTheme.AccentAmber,
                 "Performa / Gaming",
-                "Ideal saat colok charger, edit media, atau gaming ringan. Mengunci EPP 0 & UHD 620 ke performa maksimal dengan kipas aktif.",
+                "Turbo Aggressive (EPP 0, UHD Max Perf, Active Cooling). Optimal untuk edit & gaming.",
                 "Terapkan Performa",
+                0.88, 0.40,
                 new Thickness(0, 0, 8, 0)));
 
             modeGrid.Children.Add(CreateModeCard(
                 T480sProfile.OverclockSustained,
                 UiIcons.Bolt, "Sustained 4.2 GHz", ModernTheme.AccentRed,
                 "Overclock Performa (Cooler Optimal)",
-                "Mengunci Min/Max CPU 100% di charger, Turbo Aggressive, EPP 0, UHD 620 Max Perf & PCIe ASPM Off beserta ThrottleStop TDP 44W/51W.",
+                "Min/Max CPU 100%, EPP 0, ASPM Off + ThrottleStop PL1 44W / PL2 51W (30–42x).",
                 "Aktifkan Overclock Performa",
+                1.00, 0.20,
                 new Thickness(8, 0, 0, 0)));
 
             stack.Children.Add(modeGrid);
@@ -827,7 +860,7 @@ namespace T480sTuner.UI
             return stack;
         }
 
-        private Border CreateMetricCard(string label, TextBlock valueBlock, TextBlock subBlock, Thickness margin)
+        private Border BuildCpuGraphCard()
         {
             var card = new Border
             {
@@ -836,6 +869,181 @@ namespace T480sTuner.UI
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(10),
                 Padding = new Thickness(16, 14, 16, 14),
+                Margin = new Thickness(0, 0, 0, 18)
+            };
+
+            var st = new StackPanel();
+            var header = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var left = new StackPanel();
+            left.Children.Add(new TextBlock
+            {
+                Text = "Grafik CPU Real-Time (Frekuensi GHz & Beban %)",
+                FontSize = 13.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.TextPrimary
+            });
+            _txtCpuLiveStats = new TextBlock
+            {
+                Text = "Frekuensi: -- GHz  •  Load: --%  •  Max Spec: 4.20 GHz",
+                FontSize = 12,
+                Foreground = ModernTheme.AccentBlue,
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(0, 2, 0, 0)
+            };
+            left.Children.Add(_txtCpuLiveStats);
+            Grid.SetColumn(left, 0);
+
+            var right = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+            _txtCpuCompareBadge = new TextBlock
+            {
+                Text = "Pilih preset untuk melihat perbandingan Sebelum -> Sesudah",
+                FontSize = 11.5,
+                Foreground = ModernTheme.TextSecondary,
+                Background = ModernTheme.BgInput,
+                Padding = new Thickness(10, 5, 10, 5)
+            };
+            var cmpPill = new Border
+            {
+                Background = ModernTheme.BgInput,
+                BorderBrush = ModernTheme.BorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Child = _txtCpuCompareBadge
+            };
+            right.Children.Add(cmpPill);
+            Grid.SetColumn(right, 1);
+
+            header.Children.Add(left);
+            header.Children.Add(right);
+            st.Children.Add(header);
+
+            // Chart Container
+            var chartBorder = new Border
+            {
+                Background = ModernTheme.BgInput,
+                BorderBrush = ModernTheme.BorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Height = 96,
+                ClipToBounds = true
+            };
+            _cpuChartCanvas = new Canvas { ClipToBounds = true };
+            _cpuChartCanvas.SizeChanged += delegate { RedrawCpuChart(); };
+
+            _cpuGhzArea = new Polygon
+            {
+                Fill = new LinearGradientBrush(
+                    Color.FromArgb(75, 0, 132, 235),
+                    Color.FromArgb(5, 0, 132, 235),
+                    90)
+            };
+            _cpuGhzLine = new Polyline
+            {
+                Stroke = ModernTheme.AccentBlue,
+                StrokeThickness = 2.2,
+                StrokeLineJoin = PenLineJoin.Round
+            };
+            _cpuLoadLine = new Polyline
+            {
+                Stroke = ModernTheme.AccentAmber,
+                StrokeThickness = 1.5,
+                StrokeDashArray = new DoubleCollection { 3, 2 },
+                StrokeLineJoin = PenLineJoin.Round
+            };
+
+            _cpuChartCanvas.Children.Add(_cpuGhzArea);
+            _cpuChartCanvas.Children.Add(_cpuLoadLine);
+            _cpuChartCanvas.Children.Add(_cpuGhzLine);
+            chartBorder.Child = _cpuChartCanvas;
+            st.Children.Add(chartBorder);
+
+            // Legend row
+            var legend = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
+            legend.Children.Add(CreateLegendDot(ModernTheme.AccentBlue, "Frekuensi CPU (0–4.2 GHz)"));
+            legend.Children.Add(CreateLegendDot(ModernTheme.AccentAmber, "Beban CPU (0–100%)"));
+            st.Children.Add(legend);
+
+            card.Child = st;
+            return card;
+        }
+
+        private StackPanel CreateLegendDot(SolidColorBrush color, string text)
+        {
+            var st = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 16, 0) };
+            st.Children.Add(new Ellipse { Width = 8, Height = 8, Fill = color, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
+            st.Children.Add(new TextBlock { Text = text, FontSize = 11, Foreground = ModernTheme.TextMuted });
+            return st;
+        }
+
+        private void RedrawCpuChart()
+        {
+            if (_cpuChartCanvas == null || _cpuChartCanvas.ActualWidth <= 10 || _cpuChartCanvas.ActualHeight <= 10)
+                return;
+
+            double w = _cpuChartCanvas.ActualWidth;
+            double h = _cpuChartCanvas.ActualHeight;
+
+            // Remove old gridlines (keep 3 series shapes)
+            while (_cpuChartCanvas.Children.Count > 3)
+                _cpuChartCanvas.Children.RemoveAt(0);
+
+            for (int g = 1; g <= 3; g++)
+            {
+                double y = h - (g / 4.2) * h;
+                var line = new Line
+                {
+                    X1 = 0,
+                    X2 = w,
+                    Y1 = y,
+                    Y2 = y,
+                    Stroke = ModernTheme.BorderSubtle,
+                    StrokeThickness = 0.7,
+                    Opacity = 0.55
+                };
+                _cpuChartCanvas.Children.Insert(0, line);
+            }
+
+            int count = _cpuGhzHistory.Count;
+            if (count < 2) return;
+
+            var ghzPts = new PointCollection();
+            var areaPts = new PointCollection();
+            var loadPts = new PointCollection();
+
+            areaPts.Add(new Point(0, h));
+            for (int i = 0; i < count; i++)
+            {
+                double x = (double)i / (MaxCpuSamples - 1) * w;
+                double ghzNorm = Math.Max(0, Math.Min(1.0, _cpuGhzHistory[i] / 4.2));
+                double loadNorm = Math.Max(0, Math.Min(1.0, _cpuLoadHistory[i] / 100.0));
+
+                double yGhz = h - (ghzNorm * (h - 8)) - 4;
+                double yLoad = h - (loadNorm * (h - 8)) - 4;
+
+                ghzPts.Add(new Point(x, yGhz));
+                areaPts.Add(new Point(x, yGhz));
+                loadPts.Add(new Point(x, yLoad));
+            }
+            double lastX = (double)(count - 1) / (MaxCpuSamples - 1) * w;
+            areaPts.Add(new Point(lastX, h));
+
+            _cpuGhzLine.Points = ghzPts;
+            _cpuGhzArea.Points = areaPts;
+            _cpuLoadLine.Points = loadPts;
+        }
+
+        private Border CreateMetricCard(string label, TextBlock valueBlock, TextBlock subBlock, Thickness margin)
+        {
+            var card = new Border
+            {
+                Background = ModernTheme.BgCard,
+                BorderBrush = ModernTheme.BorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(16, 13, 16, 13),
                 Margin = margin
             };
             var st = new StackPanel();
@@ -844,7 +1052,7 @@ namespace T480sTuner.UI
                 Text = label,
                 FontSize = 12,
                 Foreground = ModernTheme.TextSecondary,
-                Margin = new Thickness(0, 0, 0, 6)
+                Margin = new Thickness(0, 0, 0, 5)
             });
             st.Children.Add(valueBlock);
             st.Children.Add(subBlock);
@@ -852,7 +1060,9 @@ namespace T480sTuner.UI
             return card;
         }
 
-        private Border CreateModeCard(T480sProfile profile, string iconData, string tagText, SolidColorBrush accent, string title, string desc, string btnText, Thickness margin)
+        private Border CreateModeCard(
+            T480sProfile profile, string iconData, string tagText, SolidColorBrush accent,
+            string title, string desc, string btnText, double perfRatio, double effRatio, Thickness margin)
         {
             var card = new Border
             {
@@ -867,15 +1077,15 @@ namespace T480sTuner.UI
 
             var dock = new DockPanel();
 
-            var topRow = new Grid { Margin = new Thickness(0, 0, 0, 10) };
-            topRow.Children.Add(UiIcons.CreateIcon(iconData, accent, 20));
+            var topRow = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            topRow.Children.Add(UiIcons.CreateIcon(iconData, accent, 18));
             var pill = new Border
             {
                 Background = ModernTheme.BgInput,
                 BorderBrush = ModernTheme.BorderSubtle,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(8, 3, 8, 3),
+                Padding = new Thickness(8, 2.5, 8, 2.5),
                 HorizontalAlignment = HorizontalAlignment.Right
             };
             pill.Child = new TextBlock { Text = tagText, FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = accent };
@@ -884,7 +1094,7 @@ namespace T480sTuner.UI
             dock.Children.Add(topRow);
 
             var btn = CreateButton(btnText, accent, accent);
-            btn.Margin = new Thickness(0, 12, 0, 0);
+            btn.Margin = new Thickness(0, 10, 0, 0);
             btn.Click += delegate { ApplyPowerProfileAsync(profile); };
             DockPanel.SetDock(btn, Dock.Bottom);
             dock.Children.Add(btn);
@@ -896,20 +1106,64 @@ namespace T480sTuner.UI
                 FontSize = 14,
                 FontWeight = FontWeights.Bold,
                 Foreground = ModernTheme.TextPrimary,
-                Margin = new Thickness(0, 0, 0, 5)
+                Margin = new Thickness(0, 0, 0, 4)
             });
             body.Children.Add(new TextBlock
             {
                 Text = desc,
-                FontSize = 12,
+                FontSize = 11.8,
                 Foreground = ModernTheme.TextSecondary,
                 TextWrapping = TextWrapping.Wrap,
-                LineHeight = 17.5
+                LineHeight = 16.5,
+                Margin = new Thickness(0, 0, 0, 10)
             });
-            dock.Children.Add(body);
 
+            // Mini Profile Comparison Bars (Clock Boost vs Power Efficiency)
+            body.Children.Add(CreateMiniBarRow("Target Clock / Boost", perfRatio, accent));
+            body.Children.Add(CreateMiniBarRow("Efisiensi Baterai / Suhu", effRatio, ModernTheme.AccentGreen));
+
+            var measuredTxt = new TextBlock
+            {
+                Text = "Terukur di sesi ini: belum diuji",
+                FontSize = 11,
+                Foreground = ModernTheme.TextMuted,
+                Margin = new Thickness(0, 5, 0, 0)
+            };
+            _modeMeasuredLabels[profile] = measuredTxt;
+            body.Children.Add(measuredTxt);
+
+            dock.Children.Add(body);
             card.Child = dock;
             return card;
+        }
+
+        private Grid CreateMiniBarRow(string label, double ratio, SolidColorBrush color)
+        {
+            var g = new Grid { Margin = new Thickness(0, 2, 0, 3) };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(132) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            g.Children.Add(new TextBlock
+            {
+                Text = label,
+                FontSize = 10.5,
+                Foreground = ModernTheme.TextMuted,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+
+            var track = new Grid { Height = 5, VerticalAlignment = VerticalAlignment.Center };
+            track.Children.Add(new Border { Background = ModernTheme.BgInput, CornerRadius = new CornerRadius(2.5) });
+            var barGrid = new Grid();
+            barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ratio, GridUnitType.Star) });
+            barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0 - ratio, GridUnitType.Star) });
+            var fill = new Border { Background = color, CornerRadius = new CornerRadius(2.5) };
+            Grid.SetColumn(fill, 0);
+            barGrid.Children.Add(fill);
+            track.Children.Add(barGrid);
+
+            Grid.SetColumn(track, 1);
+            g.Children.Add(track);
+            return g;
         }
 
         // ==================== PAGE 2: MEMORY CLEANER & NOTIFICATIONS ====================
@@ -944,7 +1198,6 @@ namespace T480sTuner.UI
             actionBar.Children.Add(btnSafe);
             stack.Children.Add(actionBar);
 
-            // Card 1: Automation
             var autoCard = CreateGroupCard("Otomatisasi di Background");
             var autoStack = (StackPanel)autoCard.Child;
 
@@ -981,7 +1234,6 @@ namespace T480sTuner.UI
             _txtExclusions = new TextBox { TextWrapping = TextWrapping.Wrap, Height = 52 };
             autoStack.Children.Add(_txtExclusions);
 
-            // Card 2: Notification System
             var notifCard = CreateGroupCard("Sistem Notifikasi Pembersihan RAM");
             var notifStack = (StackPanel)notifCard.Child;
 
@@ -1030,7 +1282,6 @@ namespace T480sTuner.UI
             stack.Children.Add(autoCard);
             stack.Children.Add(notifCard);
 
-            // Card 3: Areas
             var areaCard = CreateGroupCard("Area Memori yang Dibersihkan");
             var areaStack = (StackPanel)areaCard.Child;
             _chkWorkingSet = CreateToggleRow(areaStack, "Working Set (Memori Aplikasi)", "Memangkas RAM berlebih dari aplikasi yang sedang terbuka agar memori tersedia lebih lega.");
@@ -1151,6 +1402,8 @@ namespace T480sTuner.UI
                 _txtMinCpu.Text = minCpu.ToString();
                 _txtMaxCpu.Text = maxCpu.ToString();
 
+                _beforeCompareText = string.Format("{0} ({1:0.00} GHz)", _currentModeName, _latestCpuGhz);
+
                 RunBackgroundTask("Menerapkan pengaturan CPU & UHD 620...", ModernTheme.AccentBlue, delegate(Action<int, string> report)
                 {
                     report(35, "Mengatur Turbo Boost & SpeedShift EPP...");
@@ -1161,7 +1414,7 @@ namespace T480sTuner.UI
                     return "Pengaturan CPU & UHD 620 berhasil diterapkan!";
                 }, delegate
                 {
-                    _txtDashPowerBig.Text = PowerTuner.GetActiveSchemeName();
+                    RefreshLivePowerStateAsync();
                 });
             };
             st.Children.Add(btnApply);
@@ -1417,7 +1670,7 @@ namespace T480sTuner.UI
         // ==================== SHARED UI HELPERS ====================
         private UIElement CreatePageHeader(string title, string subtitle)
         {
-            var st = new StackPanel { Margin = new Thickness(0, 0, 0, 18) };
+            var st = new StackPanel { Margin = new Thickness(0, 0, 0, 16) };
             st.Children.Add(new TextBlock
             {
                 Text = title,
@@ -1431,7 +1684,7 @@ namespace T480sTuner.UI
                 FontSize = 12.5,
                 Foreground = ModernTheme.TextSecondary,
                 TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 5, 0, 0),
+                Margin = new Thickness(0, 4, 0, 0),
                 LineHeight = 18
             });
             return st;
@@ -1536,7 +1789,7 @@ namespace T480sTuner.UI
             };
         }
 
-        // ==================== LOGIC, NOTIFICATIONS, SETTINGS & TRAY ====================
+        // ==================== LOGIC, TELEMETRY, NOTIFICATIONS & TRAY ====================
         private void LoadSettingsToUi()
         {
             var areas = (MemoryArea)_settings.SelectedMemoryAreas;
@@ -1688,14 +1941,96 @@ namespace T480sTuner.UI
 
         private void StartMonitor()
         {
-            _monitorTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            _monitorTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
             _monitorTimer.Tick += delegate { UpdateTelemetryAndAutoClean(); };
             _monitorTimer.Start();
             UpdateTelemetryAndAutoClean();
         }
 
+        private void RefreshLivePowerStateAsync()
+        {
+            if (_isSyncingPower) return;
+            _isSyncingPower = true;
+            bool onAc = _cpuMonitor.Sample().IsOnAc;
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    var state = PowerTuner.DetectLiveState(onAc);
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        _currentModeName = state.DetectedModeLabel;
+                        _activeProfile = state.MatchedProfile;
+                        _txtDashPowerBig.Text = state.DetectedModeLabel;
+                        _txtDashPowerSub.Text = state.SummaryDetail;
+
+                        SolidColorBrush accent = ModernTheme.AccentBlue;
+                        if (state.MatchedProfile == T480sProfile.BatteryEco) accent = ModernTheme.AccentGreen;
+                        else if (state.MatchedProfile == T480sProfile.PerformanceGaming) accent = ModernTheme.AccentAmber;
+                        else if (state.MatchedProfile == T480sProfile.OverclockSustained) accent = ModernTheme.AccentRed;
+                        _txtDashPowerBig.Foreground = accent;
+
+                        foreach (var kv in _modeCards)
+                        {
+                            bool isMatch = state.MatchedProfile.HasValue && kv.Key == state.MatchedProfile.Value;
+                            kv.Value.BorderBrush = isMatch ? accent : ModernTheme.BorderSubtle;
+                            kv.Value.BorderThickness = isMatch ? new Thickness(1.6) : new Thickness(1);
+                        }
+
+                        if (!string.IsNullOrEmpty(_beforeCompareText))
+                        {
+                            _txtCpuCompareBadge.Text = string.Format("Sebelum: {0}  ->  Sesudah: {1} ({2:0.00} GHz)",
+                                _beforeCompareText, _currentModeName, _latestCpuGhz);
+                        }
+                    }));
+                }
+                catch { }
+                finally
+                {
+                    _isSyncingPower = false;
+                }
+            });
+        }
+
         private void UpdateTelemetryAndAutoClean()
         {
+            // 1. CPU Real-Time Telemetry & Chart
+            var cpu = _cpuMonitor.Sample();
+            _latestCpuGhz = cpu.CurrentGhz;
+            _latestCpuLoad = cpu.LoadPercent;
+
+            _cpuGhzHistory.Add(cpu.CurrentGhz);
+            _cpuLoadHistory.Add(cpu.LoadPercent);
+            if (_cpuGhzHistory.Count > MaxCpuSamples) _cpuGhzHistory.RemoveAt(0);
+            if (_cpuLoadHistory.Count > MaxCpuSamples) _cpuLoadHistory.RemoveAt(0);
+
+            _txtCpuLiveStats.Text = string.Format("Frekuensi: {0:0.00} GHz  •  Load: {1:0}%  •  Daya: {2} ({3}%)",
+                cpu.CurrentGhz, cpu.LoadPercent, cpu.IsOnAc ? "Charger (AC)" : "Baterai", cpu.BatteryPercent);
+
+            if (_activeProfile.HasValue && _modeMeasuredLabels.ContainsKey(_activeProfile.Value))
+            {
+                _measuredProfileGhz[_activeProfile.Value] = cpu.CurrentGhz;
+                _modeMeasuredLabels[_activeProfile.Value].Text = string.Format("Terukur saat aktif: {0:0.00} GHz ({1:0}% load)", cpu.CurrentGhz, cpu.LoadPercent);
+                _modeMeasuredLabels[_activeProfile.Value].Foreground = ModernTheme.TextSecondary;
+            }
+
+            if (!string.IsNullOrEmpty(_beforeCompareText))
+            {
+                _txtCpuCompareBadge.Text = string.Format("Sebelum: {0}  ->  Sesudah: {1} ({2:0.00} GHz)",
+                    _beforeCompareText, _currentModeName, _latestCpuGhz);
+            }
+
+            RedrawCpuChart();
+
+            // 2. Periodically sync real Windows Power Plan state every 4.5s
+            if ((DateTime.Now - _lastPowerSync).TotalSeconds >= 4.5)
+            {
+                _lastPowerSync = DateTime.Now;
+                RefreshLivePowerStateAsync();
+            }
+
+            // 3. RAM Telemetry & Auto-Clean
             var snap = MemoryEngine.GetSnapshot();
             SolidColorBrush statusBrush = snap.LoadPercent >= 80
                 ? ModernTheme.AccentRed
@@ -1726,7 +2061,7 @@ namespace T480sTuner.UI
                 : "Pembersihan manual saja";
 
             if (_trayIcon != null)
-                _trayIcon.Text = string.Format("ATunnerCode | RAM: {0}% ({1:0.0}/{2:0.0} GB)", snap.LoadPercent, snap.UsedGB, snap.TotalGB);
+                _trayIcon.Text = string.Format("ATunnerCode | {0} | CPU {1:0.00} GHz | RAM {2}%", _currentModeName, cpu.CurrentGhz, snap.LoadPercent);
 
             if (autoOn && !_isBusy)
             {
@@ -1775,6 +2110,8 @@ namespace T480sTuner.UI
 
         private void ApplyPowerProfileAsync(T480sProfile profile)
         {
+            _beforeCompareText = string.Format("{0} ({1:0.00} GHz)", _currentModeName, _latestCpuGhz);
+
             SolidColorBrush accent = profile == T480sProfile.BatteryEco
                 ? ModernTheme.AccentGreen
                 : (profile == T480sProfile.BalancedDaily ? ModernTheme.AccentBlue : ModernTheme.AccentRed);
@@ -1802,22 +2139,19 @@ namespace T480sTuner.UI
                 Dispatcher.BeginInvoke(new Action(delegate
                 {
                     foreach (var line in logs) Log(line);
-                    foreach (var kv in _modeCards)
-                    {
-                        kv.Value.BorderBrush = (kv.Key == profile) ? accent : ModernTheme.BorderSubtle;
-                        kv.Value.BorderThickness = (kv.Key == profile) ? new Thickness(1.5) : new Thickness(1);
-                    }
                 }));
                 return string.Format("Profil [{0}] berhasil diterapkan!", profile);
             }, delegate
             {
-                _txtDashPowerBig.Text = PowerTuner.GetActiveSchemeName();
+                _lastPowerSync = DateTime.MinValue;
+                RefreshLivePowerStateAsync();
             });
         }
 
         private void RunQuickOptimizeAsync()
         {
             SaveUiToSettings();
+            _beforeCompareText = string.Format("{0} ({1:0.00} GHz)", _currentModeName, _latestCpuGhz);
             MemoryArea areas = GetSelectedAreas();
             if (areas == MemoryArea.None)
                 areas = MemoryArea.WorkingSet | MemoryArea.StandbyList | MemoryArea.ModifiedPageList | MemoryArea.CombinedPageList;
@@ -1845,7 +2179,8 @@ namespace T480sTuner.UI
                 return string.Format("Optimasi selesai — {0:0.0} MB dibebaskan & Mode Seimbang aktif!", res.FreedMB);
             }, delegate
             {
-                _txtDashPowerBig.Text = PowerTuner.GetActiveSchemeName();
+                _lastPowerSync = DateTime.MinValue;
+                RefreshLivePowerStateAsync();
             });
         }
 

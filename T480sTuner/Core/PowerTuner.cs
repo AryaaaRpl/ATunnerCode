@@ -14,6 +14,32 @@ namespace T480sTuner.Core
         OverclockSustained
     }
 
+    public class LivePowerState
+    {
+        public string WindowsSchemeName;
+        public string DetectedModeLabel;
+        public T480sProfile? MatchedProfile;
+        public int BoostMode;
+        public int EppValue;
+        public int MinCpuPct;
+        public int MaxCpuPct;
+        public int UhdMode;
+        public bool IsOnAc;
+
+        public string SummaryDetail
+        {
+            get
+            {
+                string boostTxt = BoostMode == 0 ? "Turbo Off"
+                    : (BoostMode == 2 ? "Turbo Aggressive"
+                    : (BoostMode == 3 ? "Turbo Efficient" : "Turbo Mode " + BoostMode));
+                string uhdTxt = UhdMode == 0 ? "UHD Eco" : (UhdMode == 2 ? "UHD Max" : "UHD Balanced");
+                return string.Format("{0} • {1} • EPP {2} • CPU {3}–{4}% • {5}",
+                    IsOnAc ? "AC" : "Baterai", boostTxt, EppValue, MinCpuPct, MaxCpuPct, uhdTxt);
+            }
+        }
+    }
+
     public class PowerTuner
     {
         private const string SubProcessor = "54533251-82be-4824-96c1-47b60b740d00";
@@ -33,7 +59,76 @@ namespace T480sTuner.Core
         {
             string output = RunPowerCfg("/getactivescheme");
             var m = Regex.Match(output, @"\(([^)]+)\)");
-            return m.Success ? m.Groups[1].Value : "Unknown";
+            return m.Success ? m.Groups[1].Value : "Balanced";
+        }
+
+        public static LivePowerState DetectLiveState(bool isOnAc)
+        {
+            var state = new LivePowerState
+            {
+                WindowsSchemeName = GetActiveSchemeName(),
+                IsOnAc = isOnAc,
+                BoostMode = 1,
+                EppValue = 50,
+                MinCpuPct = 5,
+                MaxCpuPct = 100,
+                UhdMode = 1
+            };
+
+            string procOut = RunPowerCfg("/query scheme_current " + SubProcessor);
+            state.BoostMode = ParseSettingValue(procOut, PerfBoostMode, isOnAc, 1);
+            state.EppValue = ParseSettingValue(procOut, PerfEpp, isOnAc, 50);
+            state.MinCpuPct = ParseSettingValue(procOut, ProcMin, isOnAc, 5);
+            state.MaxCpuPct = ParseSettingValue(procOut, ProcMax, isOnAc, 100);
+
+            string gfxOut = RunPowerCfg("/query scheme_current " + SubIntelGfx);
+            state.UhdMode = ParseSettingValue(gfxOut, GpuPowerPlan, isOnAc, 1);
+
+            if (state.BoostMode == 0 && state.MaxCpuPct <= 85 && state.UhdMode == 0)
+            {
+                state.MatchedProfile = T480sProfile.BatteryEco;
+                state.DetectedModeLabel = "Hemat Baterai";
+            }
+            else if (state.MinCpuPct >= 95 && state.BoostMode == 2 && state.EppValue == 0 && state.UhdMode == 2)
+            {
+                state.MatchedProfile = T480sProfile.OverclockSustained;
+                state.DetectedModeLabel = "Overclock Sustained";
+            }
+            else if (state.EppValue <= 20 && state.UhdMode >= 1 && (state.BoostMode == 2 || state.BoostMode == 1))
+            {
+                state.MatchedProfile = T480sProfile.PerformanceGaming;
+                state.DetectedModeLabel = "Performa / Gaming";
+            }
+            else if (state.BoostMode == 3 && state.EppValue >= 30 && state.EppValue <= 60)
+            {
+                state.MatchedProfile = T480sProfile.BalancedDaily;
+                state.DetectedModeLabel = "Harian Seimbang";
+            }
+            else
+            {
+                state.MatchedProfile = null;
+                state.DetectedModeLabel = "Custom (" + state.WindowsSchemeName + ")";
+            }
+
+            return state;
+        }
+
+        private static int ParseSettingValue(string powerCfgText, string settingGuid, bool isOnAc, int fallback)
+        {
+            try
+            {
+                int idx = powerCfgText.IndexOf(settingGuid, StringComparison.OrdinalIgnoreCase);
+                if (idx < 0) return fallback;
+                string block = powerCfgText.Substring(idx, Math.Min(900, powerCfgText.Length - idx));
+                string pattern = isOnAc
+                    ? @"Current AC Power Setting Index:\s*0x([0-9a-fA-F]+)"
+                    : @"Current DC Power Setting Index:\s*0x([0-9a-fA-F]+)";
+                var m = Regex.Match(block, pattern);
+                if (m.Success)
+                    return Convert.ToInt32(m.Groups[1].Value, 16);
+            }
+            catch { }
+            return fallback;
         }
 
         public static string GetHardwareSummary()
@@ -83,13 +178,13 @@ namespace T480sTuner.Core
                     break;
 
                 case T480sProfile.OverclockSustained:
-                    SetAcDc(SubProcessor, PerfBoostMode, 2, 2); // Aggressive Turbo AC & DC
-                    SetAcDc(SubProcessor, PerfEpp, 0, 0);       // Instant max clock (EPP 0)
-                    SetAcDc(SubProcessor, ProcMin, 100, 50);    // Lock high min clock on AC
-                    SetAcDc(SubProcessor, ProcMax, 100, 100);   // 100% Max Turbo (up to 4.2 GHz)
-                    SetAcDc(SubProcessor, SysCoolPol, 1, 1);    // Active Cooling
-                    SetAcDc(SubIntelGfx, GpuPowerPlan, 2, 2);   // UHD 620 Max Performance
-                    SetAcDc(SubPciExpress, PcieAspm, 0, 0);     // PCIe ASPM Off (no link sleep latency)
+                    SetAcDc(SubProcessor, PerfBoostMode, 2, 2);
+                    SetAcDc(SubProcessor, PerfEpp, 0, 0);
+                    SetAcDc(SubProcessor, ProcMin, 100, 50);
+                    SetAcDc(SubProcessor, ProcMax, 100, 100);
+                    SetAcDc(SubProcessor, SysCoolPol, 1, 1);
+                    SetAcDc(SubIntelGfx, GpuPowerPlan, 2, 2);
+                    SetAcDc(SubPciExpress, PcieAspm, 0, 0);
                     log.Add("Mode [Overclock Sustained] aktif: Min/Max CPU 100% (AC), Turbo Aggressive, EPP 0, UHD 620 Max Perf, ASPM Off.");
                     break;
             }

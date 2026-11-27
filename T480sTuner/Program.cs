@@ -17,12 +17,18 @@ namespace T480sTuner
                 {
                     var hw = HardwareProfiler.Detect();
                     var snap = MemoryEngine.GetSnapshot();
+                    var cpuMon = new CpuMonitor();
+                    cpuMon.Sample();
+                    Thread.Sleep(200);
+                    var cpu = cpuMon.Sample();
+                    var live = PowerTuner.DetectLiveState(cpu.IsOnAc);
+
                     Console.WriteLine("App: ATunnerCode");
                     Console.WriteLine("Device: {0} {1} (BIOS {2})", hw.Manufacturer, hw.Model, hw.BiosVersion);
-                    Console.WriteLine("CPU: {0} ({1}C/{2}T @ {3} MHz)", hw.CpuName, hw.PhysicalCores, hw.LogicalProcessors, hw.MaxClockMhz);
+                    Console.WriteLine("CPU: {0} ({1}C/{2}T) | Live: {3:0.00} GHz ({4:0}% load)",
+                        hw.CpuName, hw.PhysicalCores, hw.LogicalProcessors, cpu.CurrentGhz, cpu.LoadPercent);
                     Console.WriteLine("GPU: {0}", hw.GpuSummary);
-                    Console.WriteLine("PlatformClass: {0}", hw.PlatformClass);
-                    Console.WriteLine("ActivePowerScheme: " + PowerTuner.GetActiveSchemeName());
+                    Console.WriteLine("DetectedPowerMode: {0} ({1})", live.DetectedModeLabel, live.SummaryDetail);
                     Console.WriteLine("RAM: {0:0.00}/{1:0.00} GB ({2}%, {3} MHz)", snap.UsedGB, snap.TotalGB, snap.LoadPercent, hw.RamSpeedMhz);
                     return 0;
                 }
