@@ -114,8 +114,21 @@ Menggunakan **Gemini Interactions API** (`POST https://generativelanguage.google
    - **On-Demand Advisor:** Tombol *"Minta Rekomendasi AI"* yang menampilkan penjelasan alasan dan tombol *"Terapkan Saran AI"*.
    - **Auto-Switch Opsional:** Jika pengguna mengizinkan, aplikasi dapat berpindah profil otomatis ketika mendeteksi transisi pola (mis. saat masuk sesi gaming di charger vs kembali bekerja di baterai).
 
-### Pilar D — Rencana Rilis Open-Source
-1. **Fase 1 (Selesai / Berjalan):** Tuning khusus **ThinkPad T480s (i7-8650U + UHD 620)** + integrasi engine native **WinMemoryCleaner** + integrasi **ThrottleStop 9.6** + UI WPF modern.
-2. **Fase 2 (Deteksi Hardware Universal):** Refactor ke proyek SDK-style `.NET 8` / WPF modern (atau self-contained single-file) dengan adapter `IHardwareDetector` dan `IVendorTuner` (Intel / AMD / OEM).
+### Pilar D — Evolusi ke "ATunnerCode Hardware & Battery Suite" (Setara Lenovo Vantage)
+Mengubah ATunnerCode dari sekadar alat *CPU/RAM tuning* menjadi pusat manajemen perangkat keras lengkap layaknya **Lenovo Vantage** (tetapi ringan, bebas bloatware, dan terbuka untuk brand lain):
+
+1. **Battery Health & Charge Threshold (Batas Pengisian Baterai):**
+   - **ThinkPad (T480s & seri ThinkPad lain):** Mengatur *Start/Stop Charge Threshold* (contoh: mulai cas di `40%`, berhenti di `80%`) untuk memperpanjang umur baterai saat laptop sering dicolok charger — menggunakan interface resmi **ThinkPad Power Manager (`PWRMGRV` / ACPI `BCTG`/`BCSG`)** atau **WMI `Lenovo_BiosSetting`**.
+   - **Universal Laptop Lain:** *Conservation Mode* untuk Lenovo IdeaPad/Legion, *ASUS Battery Health Charging*, *Dell Power Manager* WMI, serta laporan kesehatan baterai global via `IOCTL_BATTERY_QUERY_INFORMATION` (*Design Capacity vs Full Charge Capacity*, *Wear Level %*, *Cycle Count*).
+2. **ThinkPad Hardware & Input Controls (BIOS WMI):**
+   - Mengakses namespace `root\WMI` (`Lenovo_BiosSetting`, `Lenovo_SetBiosSetting`, `Lenovo_SaveBiosSettings`) untuk toggle langsung **Fn & Ctrl Swap**, **FnLock**, **Always On USB**, **Keyboard Backlight**, dan **Wake on AC** tanpa perlu masuk menu BIOS saat boot.
+3. **Thermal & Fan Telemetry Dashboard:**
+   - Pembacaan sensor suhu CPU/GPU, kecepatan kipas RPM (bila diekspos EC/ACPI atau HWiNFO shared memory), dan mode *Intelligent Cooling* (*Cool & Quiet* / *Balanced* / *Performance*).
+
+---
+
+### Pilar E — Rencana Rilis Open-Source
+1. **Fase 1 (Selesai / Berjalan):** Tuning khusus **ThinkPad T480s (i7-8650U + UHD 620)** + integrasi engine native **WinMemoryCleaner** + integrasi penuh **ThrottleStop 9.6 (TDP PL1/PL2 + EPP)** + UI WPF modern + Notifikasi Background.
+2. **Fase 2 (Deteksi Hardware Universal & Battery/Vantage Suite):** Adapter `IHardwareDetector` dan `IVendorTuner` (Intel / AMD / NVIDIA) + modul **Battery Health & Charge Threshold** ThinkPad/OEM.
 3. **Fase 3 (Screen Time Engine):** Layanan tracker foreground + grafik ringkasan harian di tab baru *Activity & Insights*.
-4. **Fase 4 (Gemini API Advisor & Rilis GitHub):** Integrasi Gemini Interactions API (BYOK), unit test lengkap, CI GitHub Actions, dokumentasi kontributor (`CONTRIBUTING.md`), dan lisensi **MIT** agar bebas digunakan dan dikembangkan oleh komunitas.
+4. **Fase 4 (Gemini API Advisor & Rilis GitHub Publik):** Integrasi Gemini Interactions API (BYOK), unit test lengkap, CI GitHub Actions, dokumentasi kontributor (`CONTRIBUTING.md`), dan lisensi **MIT** sebelum repository `AryaaaRpl/ATunnerCode` diubah menjadi publik.

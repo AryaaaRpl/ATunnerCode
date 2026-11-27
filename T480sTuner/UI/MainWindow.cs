@@ -780,37 +780,37 @@ namespace T480sTuner.UI
             var modeGrid = new UniformGrid { Columns = 2, Margin = new Thickness(0, 0, 0, 16) };
             modeGrid.Children.Add(CreateModeCard(
                 T480sProfile.BatteryEco,
-                UiIcons.Battery, "Cool & Quiet", ModernTheme.AccentGreen,
-                "Hemat Baterai",
-                "Mematikan Turbo Boost (Max 85%, EPP 70). Suhu adem, kipas senyap, baterai awet.",
-                "Terapkan Hemat Baterai",
-                0.42, 0.95,
+                UiIcons.Battery, "Quiet Spot 15W/25W", ModernTheme.AccentGreen,
+                "Hemat Baterai (Quiet)",
+                "WinEPP 66 + TS EPP 168, PL1 15W / PL2 25W, UHD Eco. Adem, kipas senyap, tetap responsif untuk multitasking.",
+                "Terapkan Hemat (15W/25W)",
+                0.45, 0.95,
                 new Thickness(0, 0, 8, 12)));
 
             modeGrid.Children.Add(CreateModeCard(
                 T480sProfile.BalancedDaily,
-                UiIcons.Balance, "Rekomendasi", ModernTheme.AccentBlue,
+                UiIcons.Balance, "Sweet Spot 25W/44W", ModernTheme.AccentBlue,
                 "Harian Seimbang",
-                "Turbo Efficient (EPP 35, UHD Balanced). Responsif saat kerja/coding & tetap adem.",
-                "Terapkan Seimbang",
-                0.70, 0.72,
+                "WinEPP 35 + TS EPP 90, PL1 25W / PL2 44W, UHD Balanced. Kerja kantoran, browsing, & coding mulus.",
+                "Terapkan Seimbang (25W/44W)",
+                0.72, 0.72,
                 new Thickness(8, 0, 0, 12)));
 
             modeGrid.Children.Add(CreateModeCard(
                 T480sProfile.PerformanceGaming,
-                UiIcons.Spark, "Max UHD 620", ModernTheme.AccentAmber,
+                UiIcons.Spark, "Turbo 35W/44W", ModernTheme.AccentAmber,
                 "Performa / Gaming",
-                "Turbo Aggressive (EPP 0, UHD Max Perf, Active Cooling). Optimal untuk edit & gaming.",
-                "Terapkan Performa",
+                "EPP 0, PL1 35W / PL2 44W (12–42x), UHD Max Perf & Active Cooling. Optimal untuk edit & gaming.",
+                "Terapkan Performa (35W/44W)",
                 0.88, 0.40,
                 new Thickness(0, 0, 8, 0)));
 
             modeGrid.Children.Add(CreateModeCard(
                 T480sProfile.OverclockSustained,
-                UiIcons.Bolt, "Sustained 4.2 GHz", ModernTheme.AccentRed,
+                UiIcons.Bolt, "Sustained 44W/51W", ModernTheme.AccentRed,
                 "Overclock Performa (Cooler Optimal)",
                 "Min/Max CPU 100%, EPP 0, ASPM Off + ThrottleStop PL1 44W / PL2 51W (30–42x).",
-                "Aktifkan Overclock Performa",
+                "Aktifkan Overclock (44W/51W)",
                 1.00, 0.20,
                 new Thickness(8, 0, 0, 0)));
 
@@ -1480,15 +1480,15 @@ namespace T480sTuner.UI
             st.Children.Add(new TextBlock { Text = "Preset Cepat ThinkPad T480s:", FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.TextPrimary, Margin = new Thickness(0, 0, 0, 8) });
             var presets = new WrapPanel { Margin = new Thickness(0, 0, 0, 14) };
 
-            var p1 = CreateButton("Adem 15W/25W (1–42x)", ModernTheme.BrushFromHex("#193829"), ModernTheme.BrushFromHex("#22543D"));
+            var p1 = CreateButton("Quiet Spot 15W/25W (EPP 168)", ModernTheme.BrushFromHex("#193829"), ModernTheme.BrushFromHex("#22543D"));
             p1.Margin = new Thickness(0, 0, 8, 8);
-            p1.Click += delegate { SetTsInputs(15, 25, 1, 42, 80, true, false); };
+            p1.Click += delegate { SetTsInputs(15, 25, 1, 42, 168, true, false); };
 
-            var p2 = CreateButton("Sweet Spot 25W/44W (1–42x)", ModernTheme.BrushFromHex("#142D46"), ModernTheme.BrushFromHex("#1E4E79"));
+            var p2 = CreateButton("Sweet Spot 25W/44W (EPP 90)", ModernTheme.BrushFromHex("#142D46"), ModernTheme.BrushFromHex("#1E4E79"));
             p2.Margin = new Thickness(0, 0, 8, 8);
-            p2.Click += delegate { SetTsInputs(25, 44, 1, 42, 35, true, false); };
+            p2.Click += delegate { SetTsInputs(25, 44, 1, 42, 90, true, false); };
 
-            var p3 = CreateButton("Performa 35W/44W (12–42x)", ModernTheme.BrushFromHex("#3B2B14"), ModernTheme.BrushFromHex("#6B4E1E"));
+            var p3 = CreateButton("Performa 35W/44W (EPP 0)", ModernTheme.BrushFromHex("#3B2B14"), ModernTheme.BrushFromHex("#6B4E1E"));
             p3.Margin = new Thickness(0, 0, 8, 8);
             p3.Click += delegate { SetTsInputs(35, 44, 12, 42, 0, true, false); };
 
@@ -1507,7 +1507,7 @@ namespace T480sTuner.UI
             _txtPl2 = AddLabeledInput(valGrid, "Short Power PL2 Boost (15–70 Watt)", "44", new Thickness(10, 0, 0, 10));
             _txtSstMin = AddLabeledInput(valGrid, "SpeedShift Min Multiplier (1–42x, mis. 30 = 3.0 GHz)", "1", new Thickness(0, 0, 10, 10));
             _txtSstMax = AddLabeledInput(valGrid, "SpeedShift Max Multiplier (1–42x, 42 = 4.2 GHz)", "42", new Thickness(10, 0, 0, 10));
-            _txtTsEpp = AddLabeledInput(valGrid, "SpeedShift EPP (0 = Overclock, 35 = Harian, 80 = Hemat)", "35", new Thickness(0, 0, 10, 0));
+            _txtTsEpp = AddLabeledInput(valGrid, "SpeedShift EPP Hardware (0=OC, 90=Harian, 168=Quiet)", "90", new Thickness(0, 0, 10, 0));
             st.Children.Add(valGrid);
 
             _chkSyncMmio = CreateToggleRow(st,
@@ -2112,35 +2112,40 @@ namespace T480sTuner.UI
         {
             _beforeCompareText = string.Format("{0} ({1:0.00} GHz)", _currentModeName, _latestCpuGhz);
 
+            int pl1, pl2, sstMin, sstMax, tsEpp;
+            PowerTuner.GetPresetSpecs(profile, out pl1, out pl2, out sstMin, out sstMax, out tsEpp);
+
             SolidColorBrush accent = profile == T480sProfile.BatteryEco
                 ? ModernTheme.AccentGreen
                 : (profile == T480sProfile.BalancedDaily ? ModernTheme.AccentBlue : ModernTheme.AccentRed);
 
-            RunBackgroundTask("Menyiapkan profil performa ATunnerCode...", accent, delegate(Action<int, string> report)
+            RunBackgroundTask("Menyiapkan profil performa + TDP ATunnerCode...", accent, delegate(Action<int, string> report)
             {
-                report(25, "Mengatur Turbo Boost & SpeedShift EPP CPU...");
-                Thread.Sleep(160);
-                report(60, "Mengatur daya Intel UHD 620, PCIe ASPM & Cooling...");
+                report(25, "Mengatur Turbo Boost & SpeedShift EPP Windows...");
+                Thread.Sleep(140);
+                report(55, "Mengatur Intel UHD 620, PCIe ASPM & Cooling Policy...");
                 var logs = _powerTuner.ApplyProfile(profile);
 
-                if (profile == T480sProfile.OverclockSustained && _throttleStop.IsAvailable)
+                if (_throttleStop.IsAvailable)
                 {
-                    report(82, "Membuka batas daya ThrottleStop PL1 44W / PL2 51W...");
-                    string m1 = _throttleStop.WriteT480sConfig(44, 51, 30, 42, 0, true, false);
+                    report(82, string.Format("Menerapkan ThrottleStop PL1 {0}W / PL2 {1}W & EPP {2}...", pl1, pl2, tsEpp));
+                    string m1 = _throttleStop.WriteT480sConfig(pl1, pl2, sstMin, sstMax, tsEpp, true, false);
                     string m2 = _throttleStop.LaunchOrRestart();
                     logs.Add(m1);
                     logs.Add(m2);
                 }
                 else
                 {
-                    Thread.Sleep(160);
+                    logs.Add("Info: ThrottleStop.exe belum dipilih, hanya profil Windows Power Plan yang diterapkan.");
+                    Thread.Sleep(140);
                 }
 
                 Dispatcher.BeginInvoke(new Action(delegate
                 {
+                    SetTsInputs(pl1, pl2, sstMin, sstMax, tsEpp, true, false);
                     foreach (var line in logs) Log(line);
                 }));
-                return string.Format("Profil [{0}] berhasil diterapkan!", profile);
+                return string.Format("Profil [{0}] aktif (PL1 {1}W / PL2 {2}W, EPP {3})!", profile, pl1, pl2, tsEpp);
             }, delegate
             {
                 _lastPowerSync = DateTime.MinValue;
@@ -2156,17 +2161,28 @@ namespace T480sTuner.UI
             if (areas == MemoryArea.None)
                 areas = MemoryArea.WorkingSet | MemoryArea.StandbyList | MemoryArea.ModifiedPageList | MemoryArea.CombinedPageList;
 
+            int pl1, pl2, sstMin, sstMax, tsEpp;
+            PowerTuner.GetPresetSpecs(T480sProfile.BalancedDaily, out pl1, out pl2, out sstMin, out sstMax, out tsEpp);
+
             RunBackgroundTask("Menjalankan Optimasi Instan 1-Klik...", ModernTheme.AccentRed, delegate(Action<int, string> report)
             {
                 var res = _memoryEngine.Optimize(areas, delegate(int pct, string msg)
                 {
-                    report((int)(pct * 0.65), msg);
+                    report((int)(pct * 0.60), msg);
                 });
-                report(80, "Mengaktifkan Mode Harian Seimbang (CPU & UHD 620)...");
+                report(75, "Mengaktifkan Mode Harian Seimbang (Windows & UHD 620)...");
                 var pLogs = _powerTuner.ApplyProfile(T480sProfile.BalancedDaily);
+
+                if (_throttleStop.IsAvailable)
+                {
+                    report(90, string.Format("Menyetel TDP ThrottleStop PL1 {0}W / PL2 {1}W...", pl1, pl2));
+                    pLogs.Add(_throttleStop.WriteT480sConfig(pl1, pl2, sstMin, sstMax, tsEpp, true, false));
+                    pLogs.Add(_throttleStop.LaunchOrRestart());
+                }
 
                 Dispatcher.BeginInvoke(new Action(delegate
                 {
+                    SetTsInputs(pl1, pl2, sstMin, sstMax, tsEpp, true, false);
                     _lastAutoClean = DateTime.Now;
                     _lastFreedMb = res.FreedMB;
                     _txtLastCleanSummary.Text = string.Format("Terakhir dibersihkan: {0:HH:mm:ss} (Optimasi Cepat) — Bebas {1:0.0} MB",

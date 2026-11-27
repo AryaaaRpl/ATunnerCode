@@ -34,7 +34,7 @@ namespace T480sTuner.Core
                     : (BoostMode == 2 ? "Turbo Aggressive"
                     : (BoostMode == 3 ? "Turbo Efficient" : "Turbo Mode " + BoostMode));
                 string uhdTxt = UhdMode == 0 ? "UHD Eco" : (UhdMode == 2 ? "UHD Max" : "UHD Balanced");
-                return string.Format("{0} • {1} • EPP {2} • CPU {3}–{4}% • {5}",
+                return string.Format("{0} • {1} • WinEPP {2} • CPU {3}–{4}% • {5}",
                     IsOnAc ? "AC" : "Baterai", boostTxt, EppValue, MinCpuPct, MaxCpuPct, uhdTxt);
             }
         }
@@ -54,6 +54,31 @@ namespace T480sTuner.Core
 
         private const string SubPciExpress = "501a4d13-42af-4429-9fd1-a8218c268e20";
         private const string PcieAspm = "ee12f906-d277-404b-b6da-e5fa1a576df5";
+
+        public static void GetPresetSpecs(
+            T480sProfile profile,
+            out int pl1Watts, out int pl2Watts, out int sstMin, out int sstMax, out int tsEpp255)
+        {
+            switch (profile)
+            {
+                case T480sProfile.BatteryEco:
+                    // Quiet Spot calibrated on ThinkPad T480s: PL1 15W / PL2 25W, TS EPP 168 (~66% WinEPP)
+                    pl1Watts = 15; pl2Watts = 25; sstMin = 1; sstMax = 42; tsEpp255 = 168;
+                    break;
+                case T480sProfile.BalancedDaily:
+                    pl1Watts = 25; pl2Watts = 44; sstMin = 1; sstMax = 42; tsEpp255 = 90;
+                    break;
+                case T480sProfile.PerformanceGaming:
+                    pl1Watts = 35; pl2Watts = 44; sstMin = 12; sstMax = 42; tsEpp255 = 0;
+                    break;
+                case T480sProfile.OverclockSustained:
+                    pl1Watts = 44; pl2Watts = 51; sstMin = 30; sstMax = 42; tsEpp255 = 0;
+                    break;
+                default:
+                    pl1Watts = 25; pl2Watts = 44; sstMin = 1; sstMax = 42; tsEpp255 = 90;
+                    break;
+            }
+        }
 
         public static string GetActiveSchemeName()
         {
@@ -81,10 +106,10 @@ namespace T480sTuner.Core
                 UhdMode = ReadPowerSettingReg(activeGuid, SubIntelGfx, GpuPowerPlan, isOnAc, 1)
             };
 
-            if (state.BoostMode == 0 && state.MaxCpuPct <= 85 && state.UhdMode == 0)
+            if ((state.BoostMode == 0 || state.EppValue >= 60) && state.UhdMode == 0)
             {
                 state.MatchedProfile = T480sProfile.BatteryEco;
-                state.DetectedModeLabel = "Hemat Baterai";
+                state.DetectedModeLabel = "Hemat Baterai (Quiet)";
             }
             else if (state.MinCpuPct >= 95 && state.BoostMode == 2 && state.EppValue == 0 && state.UhdMode == 2)
             {
@@ -96,7 +121,7 @@ namespace T480sTuner.Core
                 state.MatchedProfile = T480sProfile.PerformanceGaming;
                 state.DetectedModeLabel = "Performa / Gaming";
             }
-            else if (state.BoostMode == 3 && state.EppValue >= 30 && state.EppValue <= 60)
+            else if (state.BoostMode == 3 && state.EppValue >= 25 && state.EppValue <= 59)
             {
                 state.MatchedProfile = T480sProfile.BalancedDaily;
                 state.DetectedModeLabel = "Harian Seimbang";
@@ -150,14 +175,15 @@ namespace T480sTuner.Core
             switch (profile)
             {
                 case T480sProfile.BatteryEco:
-                    SetAcDc(SubProcessor, PerfBoostMode, 0, 0);
-                    SetAcDc(SubProcessor, PerfEpp, 70, 85);
+                    // Quiet Spot: Efficient Turbo allows 25W short burst without stutter while EPP 66% (TS 168) keeps fan quiet
+                    SetAcDc(SubProcessor, PerfBoostMode, 3, 3);
+                    SetAcDc(SubProcessor, PerfEpp, 66, 75);
                     SetAcDc(SubProcessor, ProcMin, 5, 5);
-                    SetAcDc(SubProcessor, ProcMax, 85, 75);
+                    SetAcDc(SubProcessor, ProcMax, 100, 95);
                     SetAcDc(SubProcessor, SysCoolPol, 0, 0);
                     SetAcDc(SubIntelGfx, GpuPowerPlan, 0, 0);
                     SetAcDc(SubPciExpress, PcieAspm, 2, 2);
-                    log.Add("Mode [Hemat Baterai] aktif: Turbo Off, EPP 70/85, Max CPU 85%/75%, UHD 620 Max Battery.");
+                    log.Add("Mode [Hemat Baterai / Quiet Spot] aktif: Turbo Efficient, WinEPP 66 (TS EPP 168), PL1 15W / PL2 25W, UHD 620 Eco.");
                     break;
 
                 case T480sProfile.BalancedDaily:
@@ -168,7 +194,7 @@ namespace T480sTuner.Core
                     SetAcDc(SubProcessor, SysCoolPol, 1, 0);
                     SetAcDc(SubIntelGfx, GpuPowerPlan, 1, 1);
                     SetAcDc(SubPciExpress, PcieAspm, 1, 2);
-                    log.Add("Mode [Harian Seimbang] aktif: Efficient Turbo, EPP 35/55, UHD 620 Balanced.");
+                    log.Add("Mode [Harian Seimbang] aktif: Turbo Efficient, WinEPP 35 (TS EPP 90), PL1 25W / PL2 44W, UHD 620 Balanced.");
                     break;
 
                 case T480sProfile.PerformanceGaming:
@@ -179,7 +205,7 @@ namespace T480sTuner.Core
                     SetAcDc(SubProcessor, SysCoolPol, 1, 1);
                     SetAcDc(SubIntelGfx, GpuPowerPlan, 2, 1);
                     SetAcDc(SubPciExpress, PcieAspm, 0, 1);
-                    log.Add("Mode [Performa / Gaming] aktif: Aggressive Turbo, EPP 0, UHD 620 Max Perf, Active Cooling.");
+                    log.Add("Mode [Performa / Gaming] aktif: Turbo Aggressive, WinEPP 0 (TS EPP 0), PL1 35W / PL2 44W, UHD 620 Max Perf.");
                     break;
 
                 case T480sProfile.OverclockSustained:
@@ -190,7 +216,7 @@ namespace T480sTuner.Core
                     SetAcDc(SubProcessor, SysCoolPol, 1, 1);
                     SetAcDc(SubIntelGfx, GpuPowerPlan, 2, 2);
                     SetAcDc(SubPciExpress, PcieAspm, 0, 0);
-                    log.Add("Mode [Overclock Sustained] aktif: Min/Max CPU 100% (AC), Turbo Aggressive, EPP 0, UHD 620 Max Perf, ASPM Off.");
+                    log.Add("Mode [Overclock Sustained] aktif: Min/Max CPU 100% (AC), Turbo Aggressive, EPP 0, PL1 44W / PL2 51W, ASPM Off.");
                     break;
             }
 
@@ -207,7 +233,7 @@ namespace T480sTuner.Core
             SetAc(SubProcessor, SysCoolPol, activeCoolingAc ? 1 : 0);
             SetAc(SubIntelGfx, GpuPowerPlan, uhd620ModeAc);
             RunPowerCfg("/setactive scheme_current");
-            return string.Format("Custom AC diterapkan: Boost={0}, EPP={1}, CPU={2}%–{3}%, UHD620={4}, Cooling={5}",
+            return string.Format("Custom AC diterapkan: Boost={0}, WinEPP={1}, CPU={2}%–{3}%, UHD620={4}, Cooling={5}",
                 boostModeAc, eppAc, minCpuAc, maxCpuAc, uhd620ModeAc, activeCoolingAc ? "Active" : "Passive");
         }
 
