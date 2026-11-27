@@ -127,6 +127,7 @@ namespace T480sTuner.UI
         private TextBox _txtTsEpp;
         private CheckBox _chkSyncMmio;
         private CheckBox _chkClampPl;
+        private CheckBox _chkAutoApplyStartup;
 
         // System Tweaks Controls
         private CheckBox _chkTelemetry;
@@ -163,6 +164,7 @@ namespace T480sTuner.UI
             StartMonitor();
             SwitchPage(0);
             RefreshHealthReportAsync(false);
+            StartupThrottleStopCheckAsync();
 
             Log(string.Format("ATunnerCode aktif. Terdeteksi: {0} {1} | {2} ({3}C/{4}T) | {5} | RAM {6:0.0} GB {7} MHz.",
                 _hardware.Manufacturer, _hardware.Model, _hardware.CpuName,
@@ -1535,12 +1537,18 @@ namespace T480sTuner.UI
 
             _chkClampPl = CreateToggleRow(st,
                 "Clamp Power Limit (Matikan untuk Performa Maksimal)",
-                "Jika aktif, CPU boleh diturunkan di bawah base clock saat menyentuh PL1/PL2. Disarankan OFF.",
-                true);
+                "Jika aktif, CPU boleh diturunkan di bawah base clock saat menyentuh PL1/PL2. Disarankan OFF.");
             _chkClampPl.IsChecked = false;
 
-            var actRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
+            _chkAutoApplyStartup = CreateToggleRow(st,
+                "Cek & Terapkan Preset Otomatis Saat Aplikasi Dibuka",
+                "Saat startup, otomatis cek ThrottleStop.exe (atau download jika belum ada), lalu terapkan preset terakhir beserta ThrottleStop.",
+                true);
+            _chkAutoApplyStartup.IsChecked = true;
+
+            var actRow = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
             var btnApplyRestart = CreateButton("Terapkan & Restart ThrottleStop", ModernTheme.AccentRed, ModernTheme.AccentRed);
+            btnApplyRestart.Margin = new Thickness(0, 0, 10, 8);
             btnApplyRestart.Click += delegate
             {
                 string tsPath = _txtTsPath.Text.Trim();
@@ -1548,9 +1556,19 @@ namespace T480sTuner.UI
                 int pl2 = ParseInt(_txtPl2.Text, 44);
                 int sstMin = ParseInt(_txtSstMin.Text, 1);
                 int sstMax = ParseInt(_txtSstMax.Text, 42);
-                int epp = ParseInt(_txtTsEpp.Text, 35);
+                int epp = ParseInt(_txtTsEpp.Text, 90);
                 bool syncMmio = _chkSyncMmio.IsChecked == true;
                 bool clamp = _chkClampPl.IsChecked == true;
+
+                _settings.LastPl1Watts = pl1;
+                _settings.LastPl2Watts = pl2;
+                _settings.LastSstMin = sstMin;
+                _settings.LastSstMax = sstMax;
+                _settings.LastTsEpp = epp;
+                _settings.LastSyncMmio = syncMmio;
+                _settings.LastClampPl = clamp;
+                _settings.AutoApplyThrottleStopOnStartup = _chkAutoApplyStartup.IsChecked == true;
+                _settings.Save();
 
                 RunBackgroundTask("Menerapkan ThrottleStop PL1/PL2 & Overclock...", ModernTheme.AccentRed, delegate(Action<int, string> report)
                 {
@@ -1566,7 +1584,7 @@ namespace T480sTuner.UI
             };
 
             var btnSaveOnly = CreateButton("Simpan ke ThrottleStop.ini Saja", ModernTheme.BgCardElevated, ModernTheme.BorderHover);
-            btnSaveOnly.Margin = new Thickness(10, 0, 0, 0);
+            btnSaveOnly.Margin = new Thickness(0, 0, 10, 8);
             btnSaveOnly.Click += delegate
             {
                 _throttleStop.ExecutablePath = _txtTsPath.Text.Trim();
@@ -1575,13 +1593,18 @@ namespace T480sTuner.UI
                     ParseInt(_txtPl2.Text, 44),
                     ParseInt(_txtSstMin.Text, 1),
                     ParseInt(_txtSstMax.Text, 42),
-                    ParseInt(_txtTsEpp.Text, 35),
+                    ParseInt(_txtTsEpp.Text, 90),
                     _chkSyncMmio.IsChecked == true,
                     _chkClampPl.IsChecked == true));
             };
 
+            var btnDownloadTs = CreateButton("Download / Cek ThrottleStop", ModernTheme.AccentBlue, ModernTheme.AccentBlue);
+            btnDownloadTs.Margin = new Thickness(0, 0, 0, 8);
+            btnDownloadTs.Click += delegate { DownloadThrottleStopAsync(false); };
+
             actRow.Children.Add(btnApplyRestart);
             actRow.Children.Add(btnSaveOnly);
+            actRow.Children.Add(btnDownloadTs);
             st.Children.Add(actRow);
 
             stack.Children.Add(card);
@@ -2014,6 +2037,8 @@ namespace T480sTuner.UI
             _chkNotifyManual.IsChecked = _settings.NotifyOnManualClean;
             _chkUseToast.IsChecked = _settings.UseModernToast;
             _chkUseTrayBalloon.IsChecked = _settings.UseTrayBalloon;
+            _chkAutoApplyStartup.IsChecked = _settings.AutoApplyThrottleStopOnStartup;
+            SetTsInputs(_settings.LastPl1Watts, _settings.LastPl2Watts, _settings.LastSstMin, _settings.LastSstMax, _settings.LastTsEpp, _settings.LastSyncMmio, _settings.LastClampPl);
             _memoryEngine.SetExcludedProcesses(_settings.ExcludedProcessesCsv.Split(','));
         }
 
@@ -2045,6 +2070,7 @@ namespace T480sTuner.UI
             _settings.NotifyOnManualClean = _chkNotifyManual.IsChecked == true;
             _settings.UseModernToast = _chkUseToast.IsChecked == true;
             _settings.UseTrayBalloon = _chkUseTrayBalloon.IsChecked == true;
+            _settings.AutoApplyThrottleStopOnStartup = _chkAutoApplyStartup.IsChecked == true;
             _memoryEngine.SetExcludedProcesses(_settings.ExcludedProcessesCsv.Split(','));
             _settings.Save();
         }
@@ -2326,12 +2352,96 @@ namespace T480sTuner.UI
             });
         }
 
+        private void StartupThrottleStopCheckAsync()
+        {
+            if (!_throttleStop.IsAvailable)
+            {
+                string found = ThrottleStopHelper.FindThrottleStop();
+                if (!string.IsNullOrEmpty(found))
+                    _throttleStop.ExecutablePath = found;
+            }
+
+            if (_throttleStop.IsAvailable)
+            {
+                _txtTsPath.Text = _throttleStop.ExecutablePath;
+                _settings.ThrottleStopPath = _throttleStop.ExecutablePath;
+                _settings.Save();
+                Log("ThrottleStop ditemukan: " + _throttleStop.ExecutablePath);
+
+                if (_settings.AutoApplyThrottleStopOnStartup)
+                {
+                    T480sProfile prof = T480sProfile.BalancedDaily;
+                    try { prof = (T480sProfile)Enum.Parse(typeof(T480sProfile), _settings.LastProfile ?? "BalancedDaily", true); }
+                    catch { }
+                    ApplyPowerProfileAsync(prof);
+                }
+            }
+            else
+            {
+                Log("ThrottleStop.exe belum ditemukan di laptop ini.");
+                var res = MessageBox.Show(
+                    "ThrottleStop.exe tidak ditemukan di laptop ini.\n\nATunnerCode membutuhkan ThrottleStop untuk mengatur TDP PL1/PL2 & SpeedShift EPP hardware. Apakah Anda ingin mengunduh ThrottleStop secara otomatis sekarang?",
+                    "ATunnerCode — ThrottleStop Tidak Ditemukan",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+                if (res == MessageBoxResult.Yes)
+                    DownloadThrottleStopAsync(true);
+            }
+        }
+
+        private void DownloadThrottleStopAsync(bool applyPresetAfter)
+        {
+            RunBackgroundTask("Mengunduh ThrottleStop...", ModernTheme.AccentBlue, delegate(Action<int, string> report)
+            {
+                string msg;
+                bool ok = _throttleStop.TryDownloadAndExtract(report, out msg);
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    Log(msg);
+                    if (ok)
+                    {
+                        _txtTsPath.Text = _throttleStop.ExecutablePath;
+                        _settings.ThrottleStopPath = _throttleStop.ExecutablePath;
+                        _settings.Save();
+                    }
+                    else
+                    {
+                        ThrottleStopHelper.OpenOfficialDownloadPage();
+                        MessageBox.Show(msg, "ATunnerCode — Download ThrottleStop", MessageBoxButton.OK, MessageBoxImage.Information);
+                    }
+                }));
+
+                if (ok && applyPresetAfter)
+                {
+                    report(85, "Menerapkan preset awal ke ThrottleStop...");
+                    T480sProfile prof = T480sProfile.BalancedDaily;
+                    try { prof = (T480sProfile)Enum.Parse(typeof(T480sProfile), _settings.LastProfile ?? "BalancedDaily", true); }
+                    catch { }
+                    int pl1, pl2, sstMin, sstMax, tsEpp;
+                    PowerTuner.GetPresetSpecs(prof, out pl1, out pl2, out sstMin, out sstMax, out tsEpp);
+                    _powerTuner.ApplyProfile(prof);
+                    _throttleStop.WriteT480sConfig(pl1, pl2, sstMin, sstMax, tsEpp, true, false);
+                    _throttleStop.LaunchOrRestart();
+                }
+
+                return ok ? "ThrottleStop siap & preset diterapkan!" : "Halaman download resmi dibuka di browser.";
+            });
+        }
+
         private void ApplyPowerProfileAsync(T480sProfile profile)
         {
             _beforeCompareText = string.Format("{0} ({1:0.00} GHz)", _currentModeName, _latestCpuGhz);
 
             int pl1, pl2, sstMin, sstMax, tsEpp;
             PowerTuner.GetPresetSpecs(profile, out pl1, out pl2, out sstMin, out sstMax, out tsEpp);
+
+            _settings.LastProfile = profile.ToString();
+            _settings.LastPl1Watts = pl1;
+            _settings.LastPl2Watts = pl2;
+            _settings.LastSstMin = sstMin;
+            _settings.LastSstMax = sstMax;
+            _settings.LastTsEpp = tsEpp;
+            _settings.Save();
 
             SolidColorBrush accent = profile == T480sProfile.BatteryEco
                 ? ModernTheme.AccentGreen

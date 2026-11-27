@@ -17,6 +17,15 @@ namespace T480sTuner.Core
         public int SelectedMemoryAreas { get; set; }
         public string ExcludedProcessesCsv { get; set; }
         public string ThrottleStopPath { get; set; }
+        public bool AutoApplyThrottleStopOnStartup { get; set; }
+        public string LastProfile { get; set; }
+        public int LastPl1Watts { get; set; }
+        public int LastPl2Watts { get; set; }
+        public int LastSstMin { get; set; }
+        public int LastSstMax { get; set; }
+        public int LastTsEpp { get; set; }
+        public bool LastSyncMmio { get; set; }
+        public bool LastClampPl { get; set; }
         public bool MinimizeToTray { get; set; }
 
         public AppSettings()
@@ -37,6 +46,15 @@ namespace T480sTuner.Core
                 MemoryArea.SystemFileCache);
             ExcludedProcessesCsv = "Idle,System,Registry,smss,csrss,wininit,services,lsass,svchost,Memory Compression,dwm,ATunnerCode,T480sTuner";
             ThrottleStopPath = "";
+            AutoApplyThrottleStopOnStartup = true;
+            LastProfile = "BalancedDaily";
+            LastPl1Watts = 25;
+            LastPl2Watts = 44;
+            LastSstMin = 1;
+            LastSstMax = 42;
+            LastTsEpp = 90;
+            LastSyncMmio = true;
+            LastClampPl = false;
             MinimizeToTray = true;
         }
 
