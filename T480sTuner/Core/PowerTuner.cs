@@ -64,25 +64,22 @@ namespace T480sTuner.Core
 
         public static LivePowerState DetectLiveState(bool isOnAc)
         {
+            string activeGuid = ReadReg(@"SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes", "ActivePowerScheme")
+                ?? "381b4222-f694-41f0-9685-ff5bb260df2e";
+            string schemeName = ReadReg(@"SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\" + activeGuid, "FriendlyName");
+            if (string.IsNullOrEmpty(schemeName) || schemeName.StartsWith("@"))
+                schemeName = GetActiveSchemeName();
+
             var state = new LivePowerState
             {
-                WindowsSchemeName = GetActiveSchemeName(),
+                WindowsSchemeName = schemeName,
                 IsOnAc = isOnAc,
-                BoostMode = 1,
-                EppValue = 50,
-                MinCpuPct = 5,
-                MaxCpuPct = 100,
-                UhdMode = 1
+                BoostMode = ReadPowerSettingReg(activeGuid, SubProcessor, PerfBoostMode, isOnAc, 1),
+                EppValue = ReadPowerSettingReg(activeGuid, SubProcessor, PerfEpp, isOnAc, 50),
+                MinCpuPct = ReadPowerSettingReg(activeGuid, SubProcessor, ProcMin, isOnAc, 5),
+                MaxCpuPct = ReadPowerSettingReg(activeGuid, SubProcessor, ProcMax, isOnAc, 100),
+                UhdMode = ReadPowerSettingReg(activeGuid, SubIntelGfx, GpuPowerPlan, isOnAc, 1)
             };
-
-            string procOut = RunPowerCfg("/query scheme_current " + SubProcessor);
-            state.BoostMode = ParseSettingValue(procOut, PerfBoostMode, isOnAc, 1);
-            state.EppValue = ParseSettingValue(procOut, PerfEpp, isOnAc, 50);
-            state.MinCpuPct = ParseSettingValue(procOut, ProcMin, isOnAc, 5);
-            state.MaxCpuPct = ParseSettingValue(procOut, ProcMax, isOnAc, 100);
-
-            string gfxOut = RunPowerCfg("/query scheme_current " + SubIntelGfx);
-            state.UhdMode = ParseSettingValue(gfxOut, GpuPowerPlan, isOnAc, 1);
 
             if (state.BoostMode == 0 && state.MaxCpuPct <= 85 && state.UhdMode == 0)
             {
@@ -113,21 +110,29 @@ namespace T480sTuner.Core
             return state;
         }
 
-        private static int ParseSettingValue(string powerCfgText, string settingGuid, bool isOnAc, int fallback)
+        private static int ReadPowerSettingReg(string schemeGuid, string subGroup, string settingGuid, bool isOnAc, int fallback)
         {
-            try
+            string valName = isOnAc ? "ACSettingIndex" : "DCSettingIndex";
+            string[] bases = new[]
             {
-                int idx = powerCfgText.IndexOf(settingGuid, StringComparison.OrdinalIgnoreCase);
-                if (idx < 0) return fallback;
-                string block = powerCfgText.Substring(idx, Math.Min(900, powerCfgText.Length - idx));
-                string pattern = isOnAc
-                    ? @"Current AC Power Setting Index:\s*0x([0-9a-fA-F]+)"
-                    : @"Current DC Power Setting Index:\s*0x([0-9a-fA-F]+)";
-                var m = Regex.Match(block, pattern);
-                if (m.Success)
-                    return Convert.ToInt32(m.Groups[1].Value, 16);
+                @"SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\" + schemeGuid + @"\" + subGroup + @"\" + settingGuid,
+                @"SYSTEM\CurrentControlSet\Control\Power\User\Default\PowerSchemes\" + schemeGuid + @"\" + subGroup + @"\" + settingGuid
+            };
+            foreach (string path in bases)
+            {
+                try
+                {
+                    using (var key = Registry.LocalMachine.OpenSubKey(path, false))
+                    {
+                        if (key != null)
+                        {
+                            object v = key.GetValue(valName);
+                            if (v != null) return Convert.ToInt32(v);
+                        }
+                    }
+                }
+                catch { }
             }
-            catch { }
             return fallback;
         }
 
