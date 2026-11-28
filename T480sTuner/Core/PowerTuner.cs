@@ -59,24 +59,59 @@ namespace T480sTuner.Core
             T480sProfile profile,
             out int pl1Watts, out int pl2Watts, out int sstMin, out int sstMax, out int tsEpp255)
         {
+            GetAdaptivePresetSpecs(null, profile, 0, out pl1Watts, out pl2Watts, out sstMin, out sstMax, out tsEpp255);
+        }
+
+        public static void GetAdaptivePresetSpecs(
+            HardwareProfile hw, T480sProfile profile, int thermalCeilingWatts,
+            out int pl1Watts, out int pl2Watts, out int sstMin, out int sstMax, out int tsEpp255)
+        {
+            int baseTdp = (hw != null && hw.BaselineTdpWatts > 0) ? hw.BaselineTdpWatts : 15;
+            int maxMult = (hw != null && hw.MaxTurboMultiplier > 0) ? hw.MaxTurboMultiplier : 42;
+            sstMax = maxMult;
+
             switch (profile)
             {
                 case T480sProfile.BatteryEco:
-                    // Quiet Spot calibrated on ThinkPad T480s: PL1 15W / PL2 25W, TS EPP 168 (~66% WinEPP)
-                    pl1Watts = 15; pl2Watts = 25; sstMin = 1; sstMax = 42; tsEpp255 = 168;
+                    // 15W -> 15W/25W; 28W (i3-1220P) -> 22W/38W; 45W -> 35W/55W
+                    pl1Watts = baseTdp <= 15 ? 15 : (int)Math.Round(baseTdp * 0.78);
+                    pl2Watts = baseTdp <= 15 ? 25 : (int)Math.Round(baseTdp * 1.35);
+                    sstMin = 1;
+                    tsEpp255 = 168;
                     break;
                 case T480sProfile.BalancedDaily:
-                    pl1Watts = 25; pl2Watts = 44; sstMin = 1; sstMax = 42; tsEpp255 = 90;
+                    // 15W -> 25W/44W; 28W (i3-1220P) -> 28W/55W; 45W -> 45W/80W
+                    pl1Watts = baseTdp <= 15 ? 25 : baseTdp;
+                    pl2Watts = baseTdp <= 15 ? 44 : (int)Math.Round(baseTdp * 1.95);
+                    sstMin = 1;
+                    tsEpp255 = 90;
                     break;
                 case T480sProfile.PerformanceGaming:
-                    pl1Watts = 35; pl2Watts = 44; sstMin = 12; sstMax = 42; tsEpp255 = 0;
+                    // 15W -> 35W/44W; 28W -> 38W/64W; 45W -> 60W/95W
+                    pl1Watts = baseTdp <= 15 ? 35 : (int)Math.Round(baseTdp * 1.35);
+                    pl2Watts = baseTdp <= 15 ? 44 : (int)Math.Round(baseTdp * 2.25);
+                    sstMin = Math.Max(8, (int)Math.Round(maxMult * 0.28));
+                    tsEpp255 = 0;
                     break;
                 case T480sProfile.OverclockSustained:
-                    pl1Watts = 44; pl2Watts = 51; sstMin = 30; sstMax = 42; tsEpp255 = 0;
+                    // 15W -> 44W/51W; 28W -> 45W/64W; 45W -> 75W/110W
+                    pl1Watts = baseTdp <= 15 ? 44 : (int)Math.Round(baseTdp * 1.62);
+                    pl2Watts = baseTdp <= 15 ? 51 : (int)Math.Round(baseTdp * 2.35);
+                    sstMin = Math.Max(20, (int)Math.Round(maxMult * 0.70));
+                    tsEpp255 = 0;
                     break;
                 default:
-                    pl1Watts = 25; pl2Watts = 44; sstMin = 1; sstMax = 42; tsEpp255 = 90;
+                    pl1Watts = baseTdp;
+                    pl2Watts = (int)Math.Round(baseTdp * 1.8);
+                    sstMin = 1;
+                    tsEpp255 = 90;
                     break;
+            }
+
+            if (thermalCeilingWatts >= 12)
+            {
+                pl1Watts = Math.Min(pl1Watts, thermalCeilingWatts);
+                pl2Watts = Math.Max(pl1Watts, Math.Min(pl2Watts, thermalCeilingWatts + 12));
             }
         }
 

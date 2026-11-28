@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Management;
+using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
 namespace T480sTuner.Core
@@ -19,6 +20,12 @@ namespace T480sTuner.Core
         public int RamSpeedMhz { get; set; }
         public string OsVersion { get; set; }
         public string PlatformClass { get; set; }
+
+        // Adaptive Chip Classification
+        public bool IsIntelCpu { get; set; }
+        public int BaselineTdpWatts { get; set; }
+        public int MaxTurboMultiplier { get; set; }
+        public double MaxTurboGhz { get { return MaxTurboMultiplier / 10.0; } }
     }
 
     public static class HardwareProfiler
@@ -28,17 +35,20 @@ namespace T480sTuner.Core
             var profile = new HardwareProfile
             {
                 Manufacturer = "Unknown",
-                Model = "ThinkPad",
+                Model = "Laptop",
                 BiosVersion = "",
                 CpuName = "Unknown CPU",
-                PhysicalCores = Environment.ProcessorCount / 2,
+                PhysicalCores = Math.Max(2, Environment.ProcessorCount / 2),
                 LogicalProcessors = Environment.ProcessorCount,
-                MaxClockMhz = 0,
-                GpuSummary = "Unknown GPU",
+                MaxClockMhz = 2100,
+                GpuSummary = "Integrated Graphics",
                 TotalRamGb = Math.Round(MemoryEngine.GetSnapshot().TotalGB, 1),
                 RamSpeedMhz = 0,
                 OsVersion = Environment.OSVersion.VersionString,
-                PlatformClass = "Generic Laptop"
+                PlatformClass = "Generic Laptop",
+                IsIntelCpu = true,
+                BaselineTdpWatts = 15,
+                MaxTurboMultiplier = 42
             };
 
             try
@@ -48,7 +58,7 @@ namespace T480sTuner.Core
                     if (key != null)
                     {
                         profile.Manufacturer = Convert.ToString(key.GetValue("SystemManufacturer") ?? "Unknown").Trim();
-                        profile.Model = Convert.ToString(key.GetValue("SystemProductName") ?? "Unknown").Trim();
+                        profile.Model = Convert.ToString(key.GetValue("SystemProductName") ?? "Laptop").Trim();
                         profile.BiosVersion = Convert.ToString(key.GetValue("BIOSVersion") ?? "").Trim();
                     }
                 }
@@ -107,15 +117,60 @@ namespace T480sTuner.Core
             }
             catch { }
 
-            if (profile.CpuName.IndexOf("i7-8650U", StringComparison.OrdinalIgnoreCase) >= 0)
-                profile.PlatformClass = "Intel 8th Gen (Kaby Lake-R Mobile 15W)";
-            else if (profile.CpuName.IndexOf("Intel", StringComparison.OrdinalIgnoreCase) >= 0)
-                profile.PlatformClass = "Intel Platform";
-            else if (profile.CpuName.IndexOf("AMD", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                     profile.CpuName.IndexOf("Ryzen", StringComparison.OrdinalIgnoreCase) >= 0)
-                profile.PlatformClass = "AMD Ryzen Platform";
-
+            ClassifyChip(profile);
             return profile;
+        }
+
+        public static void ClassifyChip(HardwareProfile p)
+        {
+            string cpu = p.CpuName ?? "";
+            p.IsIntelCpu = cpu.IndexOf("AMD", StringComparison.OrdinalIgnoreCase) < 0 &&
+                           cpu.IndexOf("Ryzen", StringComparison.OrdinalIgnoreCase) < 0;
+
+            if (p.IsIntelCpu)
+            {
+                if (Regex.IsMatch(cpu, @"\b(HX|HK)\b|\d{4,5}HX|\d{4,5}HK|\d{4,5}H\b", RegexOptions.IgnoreCase))
+                {
+                    p.BaselineTdpWatts = 45;
+                    p.MaxTurboMultiplier = 48;
+                    p.PlatformClass = "Intel High-Performance H/HX (45W Class)";
+                }
+                else if (Regex.IsMatch(cpu, @"\d{4,5}P\b", RegexOptions.IgnoreCase))
+                {
+                    p.BaselineTdpWatts = 28;
+                    p.MaxTurboMultiplier = cpu.IndexOf("1220P", StringComparison.OrdinalIgnoreCase) >= 0 ? 44 : 46;
+                    p.PlatformClass = "Intel Performance Ultrabook P-Series (28W Class)";
+                }
+                else if (Regex.IsMatch(cpu, @"\d{4,5}U\b|\d{4,5}G[147]\b", RegexOptions.IgnoreCase))
+                {
+                    p.BaselineTdpWatts = 15;
+                    p.MaxTurboMultiplier = cpu.IndexOf("8650U", StringComparison.OrdinalIgnoreCase) >= 0 ? 42 : 44;
+                    p.PlatformClass = cpu.IndexOf("8650U", StringComparison.OrdinalIgnoreCase) >= 0
+                        ? "Intel 8th Gen Kaby Lake-R (15W Class)"
+                        : "Intel Ultrabook U/G-Series (15W Class)";
+                }
+                else
+                {
+                    p.BaselineTdpWatts = p.PhysicalCores >= 6 ? 28 : 15;
+                    p.MaxTurboMultiplier = 44;
+                    p.PlatformClass = string.Format("Intel Adaptive ({0}W Class)", p.BaselineTdpWatts);
+                }
+            }
+            else
+            {
+                if (Regex.IsMatch(cpu, @"\d{4}(HX|H|HS)\b", RegexOptions.IgnoreCase))
+                {
+                    p.BaselineTdpWatts = 35;
+                    p.MaxTurboMultiplier = 46;
+                    p.PlatformClass = "AMD Ryzen H/HS Performance (35W+ Class)";
+                }
+                else
+                {
+                    p.BaselineTdpWatts = 15;
+                    p.MaxTurboMultiplier = 43;
+                    p.PlatformClass = "AMD Ryzen U-Series (15W Class)";
+                }
+            }
         }
     }
 }

@@ -127,8 +127,19 @@ Mengubah ATunnerCode dari sekadar alat *CPU/RAM tuning* menjadi pusat manajemen 
 
 ---
 
-### Pilar E — Rencana Rilis Open-Source
-1. **Fase 1 (Selesai / Berjalan):** Tuning khusus **ThinkPad T480s (i7-8650U + UHD 620)** + integrasi engine native **WinMemoryCleaner** + integrasi penuh **ThrottleStop 9.6 (TDP PL1/PL2 + EPP)** + UI WPF modern + Notifikasi Background.
-2. **Fase 2 (Deteksi Hardware Universal & Battery/Vantage Suite):** Adapter `IHardwareDetector` dan `IVendorTuner` (Intel / AMD / NVIDIA) + modul **Battery Health & Charge Threshold** ThinkPad/OEM.
-3. **Fase 3 (Screen Time Engine):** Layanan tracker foreground + grafik ringkasan harian di tab baru *Activity & Insights*.
-4. **Fase 4 (Gemini API Advisor & Rilis GitHub Publik):** Integrasi Gemini Interactions API (BYOK), unit test lengkap, CI GitHub Actions, dokumentasi kontributor (`CONTRIBUTING.md`), dan lisensi **MIT** sebelum repository `AryaaaRpl/ATunnerCode` diubah menjadi publik.
+### Pilar E — Strategi Distribusi & Auto-Update (Maintenance Aplikasi)
+Bagaimana cara terbaik memberitahu dan mendistribusikan pembaruan aplikasi kepada pengguna?
+- **Model Terpilih: Hybrid In-App Update Notifier + GitHub Releases (dengan Verifikasi SHA-256):**
+  1. **Cek Versi Otomatis (Non-Intrusive):** Saat aplikasi dibuka (maksimal 1x/24 jam, bisa dinonaktifkan di Pengaturan), ATunnerCode mengecek endpoint publik `https://api.github.com/repos/AryaaaRpl/ATunnerCode/releases/latest` (tanpa API key).
+  2. **Notifikasi Dalam Aplikasi:** Jika `tag_name` lebih baru dari versi terpasang, tampilkan banner halus di atas Dashboard berisi *Changelog ringkas* (*"Apa yang baru di v2.x"*) dan tombol **"Download Update dari GitHub Releases"**.
+  3. **Mengapa Diarahkan ke GitHub Releases / Verifikasi SHA-256 (bukan silent auto-replace)?**
+     - Karena ATunnerCode berjalan dengan hak akses **Administrator (`UAC`)**, menimpa file `.exe` secara diam-diam tanpa *Code Signing Certificate* berbayar berisiko memicu **Windows Defender SmartScreen**.
+     - Mengarahkan pengguna ke **GitHub Releases** resmi (disertai `SHA256SUMS.txt` untuk verifikasi integritas) menjaga transparansi, keamanan, dan kepercayaan komunitas open-source.
+
+---
+
+### Pilar F — Rencana Rilis Open-Source
+1. **Fase 1 (Selesai):** Tuning **ThinkPad T480s (i7-8650U)** + engine native **WinMemoryCleaner** + **ThrottleStop 9.6** + Notifikasi Background + **Hardware Health & Transparency**.
+2. **Fase 2 (Berjalan):** **3-Layer Adaptive TDP/EPP Engine** (`BaselineTdp × Rasio` untuk Intel U/P/H & AMD + *Kalibrasi Pendingin 20 Detik*) + modul **Battery Charge Threshold** ThinkPad/OEM.
+3. **Fase 3 (Screen Time Engine):** Layanan tracker foreground + grafik ringkasan harian di tab *Activity & Insights*.
+4. **Fase 4 (Gemini API Advisor & Rilis GitHub Publik):** Integrasi Gemini Interactions API (BYOK), In-App GitHub Release Notifier, CI GitHub Actions, `CONTRIBUTING.md`, dan lisensi **MIT** sebelum repository `AryaaaRpl/ATunnerCode` dibuka ke publik.

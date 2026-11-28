@@ -639,8 +639,9 @@ namespace T480sTuner.UI
             var grid = new Grid();
             var chips = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             chips.Children.Add(CreateHwChip(_hardware.Model));
-            chips.Children.Add(CreateHwChip(string.Format("i7-8650U ({0}C/{1}T)", _hardware.PhysicalCores, _hardware.LogicalProcessors)));
-            chips.Children.Add(CreateHwChip("Intel UHD 620"));
+            string shortCpu = _hardware.CpuName.Replace("Intel(R) Core(TM) ", "").Replace(" CPU @ 1.90GHz", "").Trim();
+            chips.Children.Add(CreateHwChip(string.Format("{0} ({1}C/{2}T)", shortCpu, _hardware.PhysicalCores, _hardware.LogicalProcessors)));
+            chips.Children.Add(CreateHwChip(_hardware.GpuSummary.Replace("Intel(R) ", "")));
             chips.Children.Add(CreateHwChip(string.Format("{0:0.0} GB @ {1} MHz", _hardware.TotalRamGb, _hardware.RamSpeedMhz)));
             grid.Children.Add(chips);
 
@@ -793,40 +794,46 @@ namespace T480sTuner.UI
                 Margin = new Thickness(0, 0, 0, 10)
             });
 
+            int e1, e2, b1, b2, p1, p2, o1, o2, dummyMin, dummyMax, dummyEpp;
+            PowerTuner.GetAdaptivePresetSpecs(_hardware, T480sProfile.BatteryEco, _settings.ThermalCeilingWatts, out e1, out e2, out dummyMin, out dummyMax, out dummyEpp);
+            PowerTuner.GetAdaptivePresetSpecs(_hardware, T480sProfile.BalancedDaily, _settings.ThermalCeilingWatts, out b1, out b2, out dummyMin, out dummyMax, out dummyEpp);
+            PowerTuner.GetAdaptivePresetSpecs(_hardware, T480sProfile.PerformanceGaming, _settings.ThermalCeilingWatts, out p1, out p2, out dummyMin, out dummyMax, out dummyEpp);
+            PowerTuner.GetAdaptivePresetSpecs(_hardware, T480sProfile.OverclockSustained, _settings.ThermalCeilingWatts, out o1, out o2, out dummyMin, out dummyMax, out dummyEpp);
+
             var modeGrid = new UniformGrid { Columns = 2, Margin = new Thickness(0, 0, 0, 16) };
             modeGrid.Children.Add(CreateModeCard(
                 T480sProfile.BatteryEco,
-                UiIcons.Battery, "Quiet Spot 15W/25W", ModernTheme.AccentGreen,
+                UiIcons.Battery, string.Format("Quiet Spot {0}W/{1}W", e1, e2), ModernTheme.AccentGreen,
                 "Hemat Baterai (Quiet)",
-                "WinEPP 66 + TS EPP 168, PL1 15W / PL2 25W, UHD Eco. Adem, kipas senyap, tetap responsif untuk multitasking.",
-                "Terapkan Hemat (15W/25W)",
+                string.Format("WinEPP 66 + TS EPP 168, PL1 {0}W / PL2 {1}W. Adem, kipas senyap, tetap responsif untuk multitasking.", e1, e2),
+                string.Format("Terapkan Hemat ({0}W/{1}W)", e1, e2),
                 0.45, 0.95,
                 new Thickness(0, 0, 8, 12)));
 
             modeGrid.Children.Add(CreateModeCard(
                 T480sProfile.BalancedDaily,
-                UiIcons.Balance, "Sweet Spot 25W/44W", ModernTheme.AccentBlue,
+                UiIcons.Balance, string.Format("Sweet Spot {0}W/{1}W", b1, b2), ModernTheme.AccentBlue,
                 "Harian Seimbang",
-                "WinEPP 35 + TS EPP 90, PL1 25W / PL2 44W, UHD Balanced. Kerja kantoran, browsing, & coding mulus.",
-                "Terapkan Seimbang (25W/44W)",
+                string.Format("WinEPP 35 + TS EPP 90, PL1 {0}W / PL2 {1}W. Kerja kantoran, browsing, & coding mulus.", b1, b2),
+                string.Format("Terapkan Seimbang ({0}W/{1}W)", b1, b2),
                 0.72, 0.72,
                 new Thickness(8, 0, 0, 12)));
 
             modeGrid.Children.Add(CreateModeCard(
                 T480sProfile.PerformanceGaming,
-                UiIcons.Spark, "Turbo 35W/44W", ModernTheme.AccentAmber,
+                UiIcons.Spark, string.Format("Turbo {0}W/{1}W", p1, p2), ModernTheme.AccentAmber,
                 "Performa / Gaming",
-                "EPP 0, PL1 35W / PL2 44W (12–42x), UHD Max Perf & Active Cooling. Optimal untuk edit & gaming.",
-                "Terapkan Performa (35W/44W)",
+                string.Format("EPP 0, PL1 {0}W / PL2 {1}W, iGPU Max Perf & Active Cooling. Optimal untuk edit & gaming.", p1, p2),
+                string.Format("Terapkan Performa ({0}W/{1}W)", p1, p2),
                 0.88, 0.40,
                 new Thickness(0, 0, 8, 0)));
 
             modeGrid.Children.Add(CreateModeCard(
                 T480sProfile.OverclockSustained,
-                UiIcons.Bolt, "Sustained 44W/51W", ModernTheme.AccentRed,
+                UiIcons.Bolt, string.Format("Sustained {0}W/{1}W", o1, o2), ModernTheme.AccentRed,
                 "Overclock Performa (Cooler Optimal)",
-                "Min/Max CPU 100%, EPP 0, ASPM Off + ThrottleStop PL1 44W / PL2 51W (30–42x).",
-                "Aktifkan Overclock (44W/51W)",
+                string.Format("Min/Max CPU 100%, EPP 0, ASPM Off + ThrottleStop PL1 {0}W / PL2 {1}W.", o1, o2),
+                string.Format("Aktifkan Overclock ({0}W/{1}W)", o1, o2),
                 1.00, 0.20,
                 new Thickness(8, 0, 0, 0)));
 
@@ -978,7 +985,7 @@ namespace T480sTuner.UI
 
             // Legend row
             var legend = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
-            legend.Children.Add(CreateLegendDot(ModernTheme.AccentBlue, "Frekuensi CPU (0–4.2 GHz)"));
+            legend.Children.Add(CreateLegendDot(ModernTheme.AccentBlue, string.Format("Frekuensi CPU (0–{0:0.0} GHz)", _hardware.MaxTurboGhz)));
             legend.Children.Add(CreateLegendDot(ModernTheme.AccentAmber, "Beban CPU (0–100%)"));
             st.Children.Add(legend);
 
@@ -1006,9 +1013,10 @@ namespace T480sTuner.UI
             while (_cpuChartCanvas.Children.Count > 3)
                 _cpuChartCanvas.Children.RemoveAt(0);
 
-            for (int g = 1; g <= 3; g++)
+            double maxGhzScale = Math.Max(3.5, _hardware.MaxTurboGhz);
+            for (int g = 1; g <= (int)Math.Floor(maxGhzScale); g++)
             {
-                double y = h - (g / 4.2) * h;
+                double y = h - (g / maxGhzScale) * h;
                 var line = new Line
                 {
                     X1 = 0,
@@ -1033,7 +1041,7 @@ namespace T480sTuner.UI
             for (int i = 0; i < count; i++)
             {
                 double x = (double)i / (MaxCpuSamples - 1) * w;
-                double ghzNorm = Math.Max(0, Math.Min(1.0, _cpuGhzHistory[i] / 4.2));
+                double ghzNorm = Math.Max(0, Math.Min(1.0, _cpuGhzHistory[i] / maxGhzScale));
                 double loadNorm = Math.Max(0, Math.Min(1.0, _cpuLoadHistory[i] / 100.0));
 
                 double yGhz = h - (ghzNorm * (h - 8)) - 4;
@@ -1599,12 +1607,17 @@ namespace T480sTuner.UI
             };
 
             var btnDownloadTs = CreateButton("Download / Cek ThrottleStop", ModernTheme.AccentBlue, ModernTheme.AccentBlue);
-            btnDownloadTs.Margin = new Thickness(0, 0, 0, 8);
+            btnDownloadTs.Margin = new Thickness(0, 0, 10, 8);
             btnDownloadTs.Click += delegate { DownloadThrottleStopAsync(false); };
+
+            var btnCalibrate = CreateButton("Kalibrasi Pendingin (15 Detik)", ModernTheme.BrushFromHex("#193829"), ModernTheme.BrushFromHex("#22543D"));
+            btnCalibrate.Margin = new Thickness(0, 0, 0, 8);
+            btnCalibrate.Click += delegate { RunThermalCalibrationAsync(); };
 
             actRow.Children.Add(btnApplyRestart);
             actRow.Children.Add(btnSaveOnly);
             actRow.Children.Add(btnDownloadTs);
+            actRow.Children.Add(btnCalibrate);
             st.Children.Add(actRow);
 
             stack.Children.Add(card);
@@ -2418,7 +2431,7 @@ namespace T480sTuner.UI
                     try { prof = (T480sProfile)Enum.Parse(typeof(T480sProfile), _settings.LastProfile ?? "BalancedDaily", true); }
                     catch { }
                     int pl1, pl2, sstMin, sstMax, tsEpp;
-                    PowerTuner.GetPresetSpecs(prof, out pl1, out pl2, out sstMin, out sstMax, out tsEpp);
+                    PowerTuner.GetAdaptivePresetSpecs(_hardware, prof, _settings.ThermalCeilingWatts, out pl1, out pl2, out sstMin, out sstMax, out tsEpp);
                     _powerTuner.ApplyProfile(prof);
                     _throttleStop.WriteT480sConfig(pl1, pl2, sstMin, sstMax, tsEpp, true, false);
                     _throttleStop.LaunchOrRestart();
@@ -2428,12 +2441,75 @@ namespace T480sTuner.UI
             });
         }
 
+        private void RunThermalCalibrationAsync()
+        {
+            RunBackgroundTask("Menjalankan Kalibrasi Pendingin (15 Detik)...", ModernTheme.AccentGreen, delegate(Action<int, string> report)
+            {
+                var mon = new CpuMonitor();
+                mon.Sample();
+                int baseTdp = _hardware.BaselineTdpWatts;
+                int[] stages = new[] { baseTdp, (int)Math.Round(baseTdp * 1.35), (int)Math.Round(baseTdp * 1.65) };
+                int bestStable = baseTdp;
+
+                for (int s = 0; s < stages.Length; s++)
+                {
+                    int w = stages[s];
+                    report(15 + s * 28, string.Format("Menguji stabilitas clock pada beban {0}W (Tahap {1}/3)...", w, s + 1));
+
+                    if (_throttleStop.IsAvailable)
+                    {
+                        _throttleStop.WriteT480sConfig(w, (int)Math.Round(w * 1.4), 1, _hardware.MaxTurboMultiplier, 0, true, false);
+                        _throttleStop.LaunchOrRestart();
+                    }
+
+                    // Brief multi-core math workload (~4s per stage)
+                    bool stopFlag = false;
+                    var workers = new List<Thread>();
+                    for (int t = 0; t < Math.Max(2, Environment.ProcessorCount / 2); t++)
+                    {
+                        var th = new Thread(new ThreadStart(delegate
+                        {
+                            double x = 1.0001;
+                            while (!stopFlag) { x = Math.Sqrt(x * 1.00001 + 1.0); if (x > 1e9) x = 1.0001; }
+                        })) { IsBackground = true };
+                        th.Start();
+                        workers.Add(th);
+                    }
+
+                    int throttleDrops = 0;
+                    for (int k = 0; k < 4; k++)
+                    {
+                        Thread.Sleep(950);
+                        var sample = mon.Sample();
+                        if (sample.LoadPercent >= 45 && sample.CurrentGhz < (_hardware.MaxClockMhz / 1000.0) * 0.90)
+                            throttleDrops++;
+                    }
+                    stopFlag = true;
+                    foreach (var th in workers) { try { th.Join(300); } catch { } }
+
+                    if (throttleDrops <= 1)
+                        bestStable = w;
+                    else
+                        break;
+                }
+
+                _settings.ThermalCeilingWatts = bestStable;
+                _settings.Save();
+
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    Log(string.Format("[Kalibrasi Pendingin] Selesai! Batas ThermalCeiling optimal terdeteksi: {0}W (disimpan untuk menyesuaikan preset).", bestStable));
+                }));
+                return string.Format("Kalibrasi selesai — ThermalCeiling optimal: {0}W!", bestStable);
+            });
+        }
+
         private void ApplyPowerProfileAsync(T480sProfile profile)
         {
             _beforeCompareText = string.Format("{0} ({1:0.00} GHz)", _currentModeName, _latestCpuGhz);
 
             int pl1, pl2, sstMin, sstMax, tsEpp;
-            PowerTuner.GetPresetSpecs(profile, out pl1, out pl2, out sstMin, out sstMax, out tsEpp);
+            PowerTuner.GetAdaptivePresetSpecs(_hardware, profile, _settings.ThermalCeilingWatts, out pl1, out pl2, out sstMin, out sstMax, out tsEpp);
 
             _settings.LastProfile = profile.ToString();
             _settings.LastPl1Watts = pl1;
@@ -2490,7 +2566,7 @@ namespace T480sTuner.UI
                 areas = MemoryArea.WorkingSet | MemoryArea.StandbyList | MemoryArea.ModifiedPageList | MemoryArea.CombinedPageList;
 
             int pl1, pl2, sstMin, sstMax, tsEpp;
-            PowerTuner.GetPresetSpecs(T480sProfile.BalancedDaily, out pl1, out pl2, out sstMin, out sstMax, out tsEpp);
+            PowerTuner.GetAdaptivePresetSpecs(_hardware, T480sProfile.BalancedDaily, _settings.ThermalCeilingWatts, out pl1, out pl2, out sstMin, out sstMax, out tsEpp);
 
             RunBackgroundTask("Menjalankan Optimasi Instan 1-Klik...", ModernTheme.AccentRed, delegate(Action<int, string> report)
             {

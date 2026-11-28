@@ -26,6 +26,7 @@ namespace T480sTuner.Core
         public int LastTsEpp { get; set; }
         public bool LastSyncMmio { get; set; }
         public bool LastClampPl { get; set; }
+        public int ThermalCeilingWatts { get; set; }
         public bool MinimizeToTray { get; set; }
 
         public AppSettings()
@@ -55,6 +56,7 @@ namespace T480sTuner.Core
             LastTsEpp = 90;
             LastSyncMmio = true;
             LastClampPl = false;
+            ThermalCeilingWatts = 0;
             MinimizeToTray = true;
         }
 

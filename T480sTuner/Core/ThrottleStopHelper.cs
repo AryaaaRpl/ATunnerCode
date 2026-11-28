@@ -132,10 +132,10 @@ namespace T480sTuner.Core
             if (File.Exists(iniPath) && !File.Exists(backupPath))
                 File.Copy(iniPath, backupPath, false);
 
-            pl1Watts = Math.Max(10, Math.Min(60, pl1Watts));
-            pl2Watts = Math.Max(15, Math.Min(70, pl2Watts));
-            sstMin = Math.Max(1, Math.Min(42, sstMin));
-            sstMax = Math.Max(sstMin, Math.Min(42, sstMax));
+            pl1Watts = Math.Max(10, Math.Min(120, pl1Watts));
+            pl2Watts = Math.Max(15, Math.Min(160, pl2Watts));
+            sstMin = Math.Max(1, Math.Min(60, sstMin));
+            sstMax = Math.Max(sstMin, Math.Min(60, sstMax));
             eppValue = Math.Max(0, Math.Min(255, eppValue));
 
             uint clampBit = clampPl ? 0x00010000u : 0x00000000u;
