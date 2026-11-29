@@ -148,6 +148,11 @@ namespace T480sTuner.UI
         private TextBlock _txtThermalHealth;
         private TextBlock _txtOsHealth;
         private StackPanel _serviceAuditPanel;
+        private CheckBox _chkBattThreshold;
+        private TextBox _txtBattStartPct;
+        private TextBox _txtBattStopPct;
+        private TextBlock _txtBattThresholdInfo;
+        private DateTime _lastBatteryCareAlert = DateTime.MinValue;
 
         // Activity Log
         private TextBox _txtLog;
@@ -1894,6 +1899,89 @@ namespace T480sTuner.UI
 
             stack.Children.Add(grid);
 
+            // Battery Charge Threshold & Smart Care Card (ThinkPad / OEM)
+            var battThreshCard = CreateGroupCard("Battery Charge Threshold & Smart Care (ThinkPad / OEM)");
+            var btPanel = (StackPanel)battThreshCard.Child;
+            _txtBattThresholdInfo = new TextBlock
+            {
+                Text = "Mendeteksi dukungan kontrol batas cas ThinkPad/OEM...",
+                FontSize = 11.8,
+                Foreground = ModernTheme.TextSecondary,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            btPanel.Children.Add(_txtBattThresholdInfo);
+
+            var btRow = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+            _chkBattThreshold = new CheckBox
+            {
+                Style = (Style)Resources["ToggleSwitch"],
+                IsChecked = _settings.BatteryCareAlertEnabled,
+                Margin = new Thickness(0, 0, 10, 0)
+            };
+            btRow.Children.Add(_chkBattThreshold);
+            btRow.Children.Add(new TextBlock
+            {
+                Text = "Aktifkan Threshold / Smart Alert",
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.TextPrimary,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 18, 0)
+            });
+            btRow.Children.Add(new TextBlock
+            {
+                Text = "Mulai Cas (%):",
+                FontSize = 11.5,
+                Foreground = ModernTheme.TextSecondary,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 6, 0)
+            });
+            _txtBattStartPct = new TextBox
+            {
+                Text = _settings.BatteryCareStartPct.ToString(),
+                Width = 54,
+                Margin = new Thickness(0, 0, 14, 0)
+            };
+            btRow.Children.Add(_txtBattStartPct);
+            btRow.Children.Add(new TextBlock
+            {
+                Text = "Berhenti Cas (%):",
+                FontSize = 11.5,
+                Foreground = ModernTheme.TextSecondary,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 6, 0)
+            });
+            _txtBattStopPct = new TextBox
+            {
+                Text = _settings.BatteryCareStopPct.ToString(),
+                Width = 54,
+                Margin = new Thickness(0, 0, 14, 0)
+            };
+            btRow.Children.Add(_txtBattStopPct);
+
+            var btnApplyBatt = CreateButton("Terapkan Batas Baterai", ModernTheme.AccentGreen, ModernTheme.AccentGreen);
+            btnApplyBatt.Padding = new Thickness(12, 6, 12, 6);
+            btnApplyBatt.FontSize = 11.5;
+            btnApplyBatt.Click += delegate
+            {
+                bool en = _chkBattThreshold.IsChecked == true;
+                int startPct = ParseInt(_txtBattStartPct.Text, 40);
+                int stopPct = ParseInt(_txtBattStopPct.Text, 80);
+                _settings.BatteryCareAlertEnabled = en;
+                _settings.BatteryCareStartPct = startPct;
+                _settings.BatteryCareStopPct = stopPct;
+                _settings.Save();
+                string msg = BatteryChargeThreshold.ApplyThreshold(_hardware, en, startPct, stopPct);
+                Log(msg);
+                RefreshHealthReportAsync(false);
+                if (_chkUseToast.IsChecked == true)
+                    new ToastWindow("ATunnerCode • Battery Care", "Pengaturan Batas Baterai Disimpan", msg, ModernTheme.AccentGreen, delegate { ShowFromTray(); }).Show();
+            };
+            btRow.Children.Add(btnApplyBatt);
+            btPanel.Children.Add(btRow);
+            stack.Children.Add(battThreshCard);
+
             // Service Transparency Audit Card (2-column grid populated dynamically)
             var auditCard = CreateGroupCard("Transparansi Service & Akses Sistem");
             _serviceAuditPanel = (StackPanel)auditCard.Child;
@@ -1977,6 +2065,14 @@ namespace T480sTuner.UI
 
                     while (_serviceAuditPanel.Children.Count > 2)
                         _serviceAuditPanel.Children.RemoveAt(2);
+
+                    var btStatus = BatteryChargeThreshold.Detect(_hardware);
+                    _txtBattThresholdInfo.Text = string.Format("Backend: {0}  •  {1}", btStatus.BackendName, btStatus.Notes);
+                    if (btStatus.HardwareSupported)
+                    {
+                        _txtBattStartPct.Text = btStatus.StartPercent.ToString();
+                        _txtBattStopPct.Text = btStatus.StopPercent.ToString();
+                    }
 
                     var auditGrid = new UniformGrid { Columns = 2 };
                     foreach (var kv in rep.ServiceAudit)
@@ -2385,6 +2481,30 @@ namespace T480sTuner.UI
                 }
             }
             _prevIsOnAc = cpu.IsOnAc;
+
+            // Smart Battery Care Alert (20%-80% longevity reminder)
+            if (_settings.BatteryCareAlertEnabled && cpu.BatteryPercent > 0 && cpu.BatteryPercent <= 100 &&
+                (DateTime.Now - _lastBatteryCareAlert).TotalMinutes >= 10)
+            {
+                if (cpu.IsOnAc && cpu.BatteryPercent >= _settings.BatteryCareStopPct)
+                {
+                    _lastBatteryCareAlert = DateTime.Now;
+                    if (_chkUseToast.IsChecked == true)
+                        new ToastWindow("ATunnerCode • Battery Care",
+                            string.Format("Baterai mencapai {0}% (Batas {1}%)", cpu.BatteryPercent, _settings.BatteryCareStopPct),
+                            "Cabut charger atau gunakan Charge Threshold untuk menjaga umur sel.",
+                            ModernTheme.AccentGreen, delegate { ShowFromTray(); }).Show();
+                }
+                else if (!cpu.IsOnAc && cpu.BatteryPercent <= _settings.BatteryCareStartPct)
+                {
+                    _lastBatteryCareAlert = DateTime.Now;
+                    if (_chkUseToast.IsChecked == true)
+                        new ToastWindow("ATunnerCode • Battery Care",
+                            string.Format("Baterai tersisa {0}%", cpu.BatteryPercent),
+                            "Segera colok charger agar sel baterai tidak stres di bawah batas aman.",
+                            ModernTheme.AccentAmber, delegate { ShowFromTray(); }).Show();
+                }
+            }
 
             _cpuGhzHistory.Add(cpu.CurrentGhz);
             _cpuLoadHistory.Add(cpu.LoadPercent);

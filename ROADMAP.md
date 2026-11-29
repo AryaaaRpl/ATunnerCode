@@ -140,6 +140,6 @@ Bagaimana cara terbaik memberitahu dan mendistribusikan pembaruan aplikasi kepad
 
 ### Pilar F — Rencana Rilis Open-Source
 1. **Fase 1 (Selesai):** Tuning **ThinkPad T480s (i7-8650U)** + engine native **WinMemoryCleaner** + **ThrottleStop 9.6** + Notifikasi Background + **Hardware Health & Transparency**.
-2. **Fase 2 (Berjalan):** **3-Layer Adaptive TDP/EPP Engine** (`BaselineTdp × Rasio` untuk Intel U/P/H & AMD + *Kalibrasi Pendingin 20 Detik*) + modul **Battery Charge Threshold** ThinkPad/OEM.
-3. **Fase 3 (Screen Time Engine):** Layanan tracker foreground + grafik ringkasan harian di tab *Activity & Insights*.
+2. **Fase 2 (Selesai):** **3-Layer Adaptive TDP/EPP Engine** (`BaselineTdp × Rasio` untuk Intel U/P/H & AMD + *Kalibrasi Pendingin 15 Detik* + *Preset Editor*) + modul **Battery Charge Threshold & Smart Care** ThinkPad/OEM (`BatteryChargeThreshold.cs`) + **Pitwall Telemetry UI**.
+3. **Fase 3 (Berikutnya — Screen Time Engine):** Layanan tracker foreground + grafik ringkasan harian di tab *Activity & Insights*.
 4. **Fase 4 (Gemini API Advisor & Rilis GitHub Publik):** Integrasi Gemini Interactions API (BYOK), In-App GitHub Release Notifier, CI GitHub Actions, `CONTRIBUTING.md`, dan lisensi **MIT** sebelum repository `AryaaaRpl/ATunnerCode` dibuka ke publik.

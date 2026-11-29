@@ -40,6 +40,9 @@ namespace T480sTuner.Core
         public bool LastSyncMmio { get; set; }
         public bool LastClampPl { get; set; }
         public int ThermalCeilingWatts { get; set; }
+        public bool BatteryCareAlertEnabled { get; set; }
+        public int BatteryCareStartPct { get; set; }
+        public int BatteryCareStopPct { get; set; }
         public Dictionary<string, PresetOverride> CustomPresets { get; set; }
         public bool MinimizeToTray { get; set; }
 
@@ -52,7 +55,10 @@ namespace T480sTuner.Core
             NotifyOnAutoClean = true;
             NotifyOnManualClean = true;
             UseModernToast = true;
-            UseTrayBalloon = true;
+            UseTrayBalloon = false;
+            BatteryCareAlertEnabled = true;
+            BatteryCareStartPct = 25;
+            BatteryCareStopPct = 80;
             SelectedMemoryAreas = (int)(
                 MemoryArea.WorkingSet |
                 MemoryArea.StandbyList |
