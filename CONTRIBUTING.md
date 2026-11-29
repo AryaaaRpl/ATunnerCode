@@ -7,7 +7,7 @@ Terima kasih sudah tertarik berkontribusi ke **ATunnerCode**!
 - Tidak memerlukan Visual Studio atau .NET SDK tambahan.
 
 ```bat
-cd T480sTuner
+cd ATunnerCode
 build.bat
 ```
 
@@ -18,6 +18,6 @@ build.bat
   - Semua rekomendasi tuning atau adapter hardware baru wajib melalui batas aman di `HardwareProfiler` / `PowerTuner` / `GeminiAdvisor.ClampToSafeBounds`.
 
 ## 3. Cara Menambah Dukungan Laptop / Vendor Baru
-1. Tambahkan deteksi profil prosesor atau OEM di `T480sTuner/Core/HardwareProfiler.cs`.
-2. Untuk kontrol Charge Threshold OEM baru (mis. ASUS/Dell/HP), tambahkan provider di `T480sTuner/Core/BatteryChargeThreshold.cs`.
+1. Tambahkan deteksi profil prosesor atau OEM di `ATunnerCode/Core/HardwareProfiler.cs`.
+2. Untuk kontrol Charge Threshold OEM baru (mis. ASUS/Dell/HP), tambahkan provider di `ATunnerCode/Core/BatteryChargeThreshold.cs`.
 3. Uji hasil kompilasi menggunakan `build.bat` dan verifikasi dengan `ATunnerCode.exe --self-test` sebelum membuat Pull Request.

@@ -17,7 +17,7 @@ jobs:
       - name: Compile ATunnerCode.exe via .NET Framework csc.exe
         shell: cmd
         run: |
-          cd T480sTuner
+          cd ATunnerCode
           build.bat
 
       - name: Verify Self-Test CLI

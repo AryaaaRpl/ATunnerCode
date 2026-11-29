@@ -68,14 +68,14 @@ Untuk rancangan jangka panjang menuju *Universal Open-Source Laptop Tuner + AI A
 Membutuhkan Windows dengan **.NET Framework 4.0+ (`csc.exe` x64)** — tanpa perlu instalasi SDK tambahan:
 
 ```bat
-cd T480sTuner
+cd ATunnerCode
 build.bat
 ```
 
 Atau jika `ATunnerCode.exe` sedang berjalan, tentukan nama output alternatif (tetap menyertakan `app.ico` dan `app.manifest` UAC):
 
 ```bat
-cd T480sTuner
+cd ATunnerCode
 build.bat ..\ATunnerCode_Updated.exe
 ```
 

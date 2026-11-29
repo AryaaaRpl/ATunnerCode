@@ -39,7 +39,7 @@ Dokumen ini merangkum rancangan pengembangan jangka panjang dari **ThinkPad T480
 ```
 
 ### Pilar A — Universal Hardware Auto-Detection Engine
-Saat ini fondasi awal sudah mulai dibangun di [HardwareProfiler.cs](T480sTuner/Core/HardwareProfiler.cs). Pada versi universal, modul ini diperluas menjadi `HardwareCapabilityProfile`:
+Saat ini fondasi awal sudah mulai dibangun di [HardwareProfiler.cs](ATunnerCode/Core/HardwareProfiler.cs). Pada versi universal, modul ini diperluas menjadi `HardwareCapabilityProfile`:
 1. **CPU Fingerprinting (CPUID / WMI / Registry):**
    - Mendeteksi vendor & generasi: *Intel Core 6th–14th Gen / Core Ultra*, *AMD Ryzen 3000–8000 / AI 300*.
    - Menentukan kapabilitas tuning otomatis:
