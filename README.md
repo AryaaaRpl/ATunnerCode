@@ -24,7 +24,7 @@ Untuk rancangan jangka panjang menuju *Universal Open-Source Laptop Tuner + AI A
 | **Fase 1** | **Selesai** | Tuning ThinkPad T480s, engine native `WinMemoryCleaner`, integrasi ThrottleStop 9.6, Notifikasi Background, & Audit Transparansi |
 | **Fase 2** | **Selesai** | **3-Layer Adaptive TDP/EPP Engine** (Intel U/P/H & AMD), **Preset Editor**, **Kalibrasi Pendingin 15 Detik**, **Battery Charge Threshold (ThinkPad `PWRMGRV` / OEM Smart Care)**, **Pitwall Telemetry UI**, & **Video Showcase (Remotion)** |
 | **Fase 3** | **Selesai** | **Privacy-First Screen Time Engine** (`GetForegroundWindow` + `GetLastInputInfo` lokal 5 detik, kategorisasi otomatis, & tab **Activity & Insights**) |
-| **Fase 4** | Berikutnya | Integrasi Gemini Interactions API (BYOK), In-App GitHub Release Notifier, CI, & Rilis Publik MIT |
+| **Fase 4** | **Selesai** | **Gemini AI Advisor (BYOK + DPAPI + Safety Guardrails)**, **In-App GitHub Release Notifier**, **CI GitHub Actions**, [CONTRIBUTING.md](CONTRIBUTING.md), & **Lisensi MIT** ([LICENSE](LICENSE)) |
 
 ---
 
@@ -54,6 +54,12 @@ Untuk rancangan jangka panjang menuju *Universal Open-Source Laptop Tuner + AI A
 - **Privacy-First Screen Time Engine (Tab *Activity & Insights*)**
   - Pelacak aktivitas lokal ringan setiap 5 detik menggunakan `GetForegroundWindow`, `GetWindowThreadProcessId`, dan `GetLastInputInfo` — **tanpa keylogger, tanpa screenshot, dan tanpa membaca URL/judul tab**.
   - Mengelompokkan aktivitas otomatis (*Work / Coding*, *Gaming / 3D*, *Media / Browsing*, *Idle*, *System*) beserta rasio pemakaian **AC vs Baterai**, daftar aplikasi teratas hari ini, serta ringkasan 7 hari di `ATunnerCode.screentime.json`.
+- **Gemini AI Smart Preset Advisor (BYOK • Terenkripsi DPAPI)**
+  - Menggunakan **Gemini Interactions API** dengan *Structured Output* untuk menganalisis profil hardware + ringkasan Screen Time lokal 7 hari, lalu memberi saran preset aman (`ClampToSafeBounds`) yang bisa diterapkan 1-klik.
+  - API key pengguna disimpan terenkripsi menggunakan **Windows DPAPI (`ProtectedData`)**.
+- **In-App GitHub Release Notifier & Open-Source CI**
+  - Cek rilis terbaru di `AryaaaRpl/ATunnerCode` maksimal 1×/24 jam dan menampilkan banner download langsung jika ada versi baru.
+  - Dilengkapi workflow CI GitHub Actions ([build.yml](.github/workflows/build.yml)), panduan kontribusi ([CONTRIBUTING.md](CONTRIBUTING.md)), dan lisensi **MIT** ([LICENSE](LICENSE)).
 
 ---
 

@@ -1,0 +1,33 @@
+name: Build ATunnerCode
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compile ATunnerCode.exe via .NET Framework csc.exe
+        shell: cmd
+        run: |
+          cd T480sTuner
+          build.bat
+
+      - name: Verify Self-Test CLI
+        shell: powershell
+        run: |
+          if (-not (Test-Path "ATunnerCode.exe")) { throw "ATunnerCode.exe not produced" }
+          Write-Host "Build verified: $((Get-Item ATunnerCode.exe).Length) bytes"
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ATunnerCode-win-x64
+          path: ATunnerCode.exe

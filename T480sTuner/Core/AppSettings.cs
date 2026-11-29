@@ -44,6 +44,9 @@ namespace T480sTuner.Core
         public int BatteryCareStartPct { get; set; }
         public int BatteryCareStopPct { get; set; }
         public bool ScreenTimeEnabled { get; set; }
+        public string EncryptedGeminiApiKey { get; set; }
+        public bool CheckUpdatesOnStartup { get; set; }
+        public string LastUpdateCheckUtc { get; set; }
         public Dictionary<string, PresetOverride> CustomPresets { get; set; }
         public bool MinimizeToTray { get; set; }
 
@@ -61,6 +64,9 @@ namespace T480sTuner.Core
             BatteryCareStartPct = 25;
             BatteryCareStopPct = 80;
             ScreenTimeEnabled = true;
+            EncryptedGeminiApiKey = "";
+            CheckUpdatesOnStartup = true;
+            LastUpdateCheckUtc = "";
             SelectedMemoryAreas = (int)(
                 MemoryArea.WorkingSet |
                 MemoryArea.StandbyList |

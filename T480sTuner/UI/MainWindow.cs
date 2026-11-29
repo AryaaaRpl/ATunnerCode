@@ -164,6 +164,15 @@ namespace T480sTuner.UI
         private StackPanel _actCategoryBarsPanel;
         private StackPanel _actTopAppsPanel;
 
+        // Gemini AI Advisor & Update Notifier
+        private Border _updateBanner;
+        private TextBlock _txtUpdateBanner;
+        private string _latestReleaseUrl = UpdateChecker.ReleasesPageUrl;
+        private PasswordBox _txtGeminiKey;
+        private TextBlock _txtAiResult;
+        private Button _btnApplyAi;
+        private AiPresetRecommendation _latestAiRec;
+
         // Activity Log
         private TextBox _txtLog;
 
@@ -183,6 +192,7 @@ namespace T480sTuner.UI
             StartMonitor();
             SwitchPage(0);
             RefreshHealthReportAsync(false);
+            CheckForUpdateAsync();
             StartupThrottleStopCheckAsync();
 
             Log(string.Format("ATunnerCode aktif. Terdeteksi: {0} {1} | {2} ({3}C/{4}T) | {5} | RAM {6:0.0} GB {7} MHz.",
@@ -739,6 +749,41 @@ namespace T480sTuner.UI
         private UIElement BuildDashboardPage()
         {
             var stack = new StackPanel();
+
+            // In-App GitHub Release Update Banner (hidden unless newer release found)
+            _updateBanner = new Border
+            {
+                Background = ModernTheme.BrushFromHex("#10222E"),
+                BorderBrush = ModernTheme.AccentBlue,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(14, 9, 14, 9),
+                Margin = new Thickness(0, 0, 0, 12),
+                Visibility = Visibility.Collapsed
+            };
+            var upGrid = new Grid();
+            _txtUpdateBanner = new TextBlock
+            {
+                Text = "Versi baru ATunnerCode tersedia di GitHub Releases.",
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.TextPrimary,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var btnUp = CreateButton("Download Update (GitHub)", ModernTheme.AccentVolt, ModernTheme.AccentVolt);
+            btnUp.Padding = new Thickness(12, 5, 12, 5);
+            btnUp.FontSize = 11.5;
+            btnUp.HorizontalAlignment = HorizontalAlignment.Right;
+            btnUp.Click += delegate
+            {
+                try { System.Diagnostics.Process.Start(_latestReleaseUrl); }
+                catch { }
+            };
+            upGrid.Children.Add(_txtUpdateBanner);
+            upGrid.Children.Add(btnUp);
+            _updateBanner.Child = upGrid;
+            stack.Children.Add(_updateBanner);
+
             var dashHeader = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
             dashHeader.Children.Add(new TextBlock
             {
@@ -2103,8 +2148,154 @@ namespace T480sTuner.UI
             ctrlPanel.Children.Add(ctrlRow);
             stack.Children.Add(ctrlCard);
 
+            // Gemini AI Smart Preset Advisor (BYOK + DPAPI Encrypted)
+            var aiCard = CreateGroupCard("Gemini AI Smart Preset Advisor (BYOK • Terenkripsi DPAPI)");
+            var aiPanel = (StackPanel)aiCard.Child;
+            aiPanel.Children.Add(new TextBlock
+            {
+                Text = "Masukkan Gemini API Key Anda sendiri (disimpan terenkripsi di Windows DPAPI, tidak dikirim ke server lain). AI membaca ringkasan Screen Time + profil hardware untuk memberi rekomendasi preset aman.",
+                FontSize = 11.5,
+                Foreground = ModernTheme.TextSecondary,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 10)
+            });
+
+            var keyRow = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+            keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            _txtGeminiKey = new PasswordBox
+            {
+                Background = ModernTheme.BgInput,
+                Foreground = ModernTheme.TextPrimary,
+                BorderBrush = ModernTheme.BorderSubtle,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(10, 7, 10, 7),
+                FontSize = 12.5,
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            if (!string.IsNullOrEmpty(_settings.EncryptedGeminiApiKey))
+                _txtGeminiKey.Password = GeminiAdvisor.DecryptApiKey(_settings.EncryptedGeminiApiKey);
+            Grid.SetColumn(_txtGeminiKey, 0);
+
+            var btnSaveKey = CreateButton("Simpan Key (DPAPI)", ModernTheme.BgCardElevated, ModernTheme.BorderHover);
+            btnSaveKey.Padding = new Thickness(12, 7, 12, 7);
+            btnSaveKey.FontSize = 11.5;
+            btnSaveKey.Margin = new Thickness(0, 0, 8, 0);
+            btnSaveKey.Click += delegate
+            {
+                _settings.EncryptedGeminiApiKey = GeminiAdvisor.EncryptApiKey(_txtGeminiKey.Password);
+                _settings.Save();
+                Log(string.IsNullOrEmpty(_settings.EncryptedGeminiApiKey)
+                    ? "Gemini API Key dihapus."
+                    : "Gemini API Key disimpan terenkripsi dengan Windows DPAPI.");
+            };
+            Grid.SetColumn(btnSaveKey, 1);
+
+            var btnAskAi = CreateButton("Minta Rekomendasi AI", ModernTheme.AccentVolt, ModernTheme.AccentVolt);
+            btnAskAi.Padding = new Thickness(14, 7, 14, 7);
+            btnAskAi.FontSize = 11.5;
+            btnAskAi.Click += delegate { RequestAiRecommendationAsync(); };
+            Grid.SetColumn(btnAskAi, 2);
+
+            keyRow.Children.Add(_txtGeminiKey);
+            keyRow.Children.Add(btnSaveKey);
+            keyRow.Children.Add(btnAskAi);
+            aiPanel.Children.Add(keyRow);
+
+            _txtAiResult = new TextBlock
+            {
+                Text = "Belum ada rekomendasi AI di sesi ini. Klik 'Minta Rekomendasi AI' untuk menganalisis konteks laptop Anda.",
+                FontSize = 11.8,
+                Foreground = ModernTheme.TextSecondary,
+                TextWrapping = TextWrapping.Wrap,
+                LineHeight = 17
+            };
+            ModernTheme.SetTabular(_txtAiResult);
+            aiPanel.Children.Add(_txtAiResult);
+
+            _btnApplyAi = CreateButton("Terapkan Saran AI ke Sistem", ModernTheme.AccentGreen, ModernTheme.AccentGreen);
+            _btnApplyAi.HorizontalAlignment = HorizontalAlignment.Left;
+            _btnApplyAi.Margin = new Thickness(0, 10, 0, 0);
+            _btnApplyAi.Visibility = Visibility.Collapsed;
+            _btnApplyAi.Click += delegate
+            {
+                if (_latestAiRec == null || !_latestAiRec.Success) return;
+                T480sProfile prof = GeminiAdvisor.ParseProfileEnum(_latestAiRec.RecommendedMode);
+                _settings.AutoCleanThresholdPercent = _latestAiRec.RamAutoCleanThresholdPct;
+                _txtThreshold.Text = _latestAiRec.RamAutoCleanThresholdPct.ToString();
+                _settings.Save();
+                ApplyPowerProfileAsync(prof);
+                Log(string.Format("Saran AI diterapkan: Mode={0}, PL1={1}W, PL2={2}W, RAM Threshold={3}%",
+                    prof, _latestAiRec.SuggestedPl1Watts, _latestAiRec.SuggestedPl2Watts, _latestAiRec.RamAutoCleanThresholdPct));
+            };
+            aiPanel.Children.Add(_btnApplyAi);
+
+            stack.Children.Add(aiCard);
+
             RefreshActivityUi();
             return stack;
+        }
+
+        private void CheckForUpdateAsync()
+        {
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                var res = UpdateChecker.CheckForUpdate(_settings);
+                if (res != null && res.UpdateAvailable)
+                {
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        _latestReleaseUrl = res.ReleaseUrl;
+                        _txtUpdateBanner.Text = string.Format("Update Tersedia: v{0} (Saat ini v{1}) — Klik untuk download di GitHub Releases.",
+                            res.LatestVersion, UpdateChecker.CurrentVersion);
+                        _updateBanner.Visibility = Visibility.Visible;
+                    }));
+                }
+            });
+        }
+
+        private void RequestAiRecommendationAsync()
+        {
+            string key = _txtGeminiKey != null ? _txtGeminiKey.Password : "";
+            if (string.IsNullOrEmpty(key) && !string.IsNullOrEmpty(_settings.EncryptedGeminiApiKey))
+                key = GeminiAdvisor.DecryptApiKey(_settings.EncryptedGeminiApiKey);
+
+            string domCat;
+            bool mostlyBatt;
+            string summary7d = _screenTime.Get7DaySummaryText(out domCat, out mostlyBatt);
+            var snap = MemoryEngine.GetSnapshot();
+            bool onAc = _cpuMonitor.Sample().IsOnAc;
+
+            RunBackgroundTask("Meminta rekomendasi preset dari Gemini AI...", ModernTheme.AccentVolt, delegate(Action<int, string> report)
+            {
+                report(45, "Mengirim ringkasan hardware & screen time lokal ke Gemini Interactions API...");
+                var rec = GeminiAdvisor.RequestRecommendation(key, _hardware, summary7d, domCat, (int)snap.LoadPercent, onAc);
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    _latestAiRec = rec;
+                    if (rec.Success)
+                    {
+                        string notes = rec.SafetyNotes.Count > 0 ? "\nCatatan: " + string.Join(" | ", rec.SafetyNotes.ToArray()) : "";
+                        _txtAiResult.Text = string.Format(
+                            "Rekomendasi: {0}  •  PL1 {1}W / PL2 {2}W  •  EPP {3}  •  Auto-Clean RAM >= {4}%\nAlasan: {5}{6}",
+                            rec.RecommendedMode, rec.SuggestedPl1Watts, rec.SuggestedPl2Watts, rec.SuggestedEpp,
+                            rec.RamAutoCleanThresholdPct, rec.ReasoningId, notes);
+                        _txtAiResult.Foreground = ModernTheme.TextPrimary;
+                        _btnApplyAi.Visibility = Visibility.Visible;
+                        Log("Rekomendasi Gemini AI diterima: " + rec.RecommendedMode);
+                    }
+                    else
+                    {
+                        _txtAiResult.Text = "Gagal: " + rec.ErrorMessage;
+                        _txtAiResult.Foreground = ModernTheme.AccentAmber;
+                        _btnApplyAi.Visibility = Visibility.Collapsed;
+                        Log("Gemini AI Advisor: " + rec.ErrorMessage);
+                    }
+                }));
+                return rec.Success ? "Rekomendasi Gemini AI siap diterapkan!" : "Permintaan Gemini AI selesai dengan catatan.";
+            });
         }
 
         private void RefreshActivityUi()
