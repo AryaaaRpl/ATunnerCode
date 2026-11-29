@@ -7,22 +7,23 @@ namespace T480sTuner.UI
 {
     public static class ModernTheme
     {
-        // Precision Telemetry Dark Palette
-        public static readonly SolidColorBrush BgCanvas = BrushFromHex("#0B0D11");
-        public static readonly SolidColorBrush BgSidebar = BrushFromHex("#10131A");
-        public static readonly SolidColorBrush BgCard = BrushFromHex("#161A23");
-        public static readonly SolidColorBrush BgCardElevated = BrushFromHex("#1D222E");
-        public static readonly SolidColorBrush BgInput = BrushFromHex("#0E1117");
-        public static readonly SolidColorBrush BorderSubtle = BrushFromHex("#222836");
-        public static readonly SolidColorBrush BorderHover = BrushFromHex("#364054");
-        public static readonly SolidColorBrush TextPrimary = BrushFromHex("#F8FAFC");
+        // Pitwall Telemetry / Acid Volt Dark Palette
+        public static readonly SolidColorBrush BgCanvas = BrushFromHex("#07080A");
+        public static readonly SolidColorBrush BgSidebar = BrushFromHex("#0B0D11");
+        public static readonly SolidColorBrush BgCard = BrushFromHex("#0E1116");
+        public static readonly SolidColorBrush BgCardElevated = BrushFromHex("#151922");
+        public static readonly SolidColorBrush BgInput = BrushFromHex("#090B0F");
+        public static readonly SolidColorBrush BorderSubtle = BrushFromHex("#1C222D");
+        public static readonly SolidColorBrush BorderHover = BrushFromHex("#2D3748");
+        public static readonly SolidColorBrush TextPrimary = BrushFromHex("#F4F4F5");
         public static readonly SolidColorBrush TextSecondary = BrushFromHex("#94A3B8");
         public static readonly SolidColorBrush TextMuted = BrushFromHex("#64748B");
 
+        public static readonly SolidColorBrush AccentVolt = BrushFromHex("#C8FF00");
         public static readonly SolidColorBrush AccentRed = BrushFromHex("#EF4444");
-        public static readonly SolidColorBrush AccentBlue = BrushFromHex("#0EA5E9");
+        public static readonly SolidColorBrush AccentBlue = BrushFromHex("#38BDF8");
         public static readonly SolidColorBrush AccentGreen = BrushFromHex("#10B981");
-        public static readonly SolidColorBrush AccentAmber = BrushFromHex("#F59E0B");
+        public static readonly SolidColorBrush AccentAmber = BrushFromHex("#FF9F1C");
 
         public static void SetTabular(System.Windows.Controls.TextBlock tb)
         {
@@ -35,7 +36,7 @@ namespace T480sTuner.UI
             BgCanvas.Freeze(); BgSidebar.Freeze(); BgCard.Freeze(); BgCardElevated.Freeze();
             BgInput.Freeze(); BorderSubtle.Freeze(); BorderHover.Freeze();
             TextPrimary.Freeze(); TextSecondary.Freeze(); TextMuted.Freeze();
-            AccentRed.Freeze(); AccentBlue.Freeze(); AccentGreen.Freeze(); AccentAmber.Freeze();
+            AccentVolt.Freeze(); AccentRed.Freeze(); AccentBlue.Freeze(); AccentGreen.Freeze(); AccentAmber.Freeze();
         }
 
         public static SolidColorBrush BrushFromHex(string hex)
@@ -80,7 +81,7 @@ namespace T480sTuner.UI
                             <Setter TargetName=""bd"" Property=""Opacity"" Value=""0.76""/>
                         </Trigger>
                         <Trigger Property=""IsKeyboardFocused"" Value=""True"">
-                            <Setter TargetName=""bd"" Property=""BorderBrush"" Value=""#38BDF8""/>
+                            <Setter TargetName=""bd"" Property=""BorderBrush"" Value=""#C8FF00""/>
                         </Trigger>
                         <Trigger Property=""IsEnabled"" Value=""False"">
                             <Setter TargetName=""bd"" Property=""Opacity"" Value=""0.45""/>
@@ -112,9 +113,9 @@ namespace T480sTuner.UI
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property=""IsChecked"" Value=""True"">
-                            <Setter TargetName=""Track"" Property=""Background"" Value=""#0EA5E9""/>
-                            <Setter TargetName=""Track"" Property=""BorderBrush"" Value=""#38BDF8""/>
-                            <Setter TargetName=""Thumb"" Property=""Fill"" Value=""#FFFFFF""/>
+                            <Setter TargetName=""Track"" Property=""Background"" Value=""#C8FF00""/>
+                            <Setter TargetName=""Track"" Property=""BorderBrush"" Value=""#C8FF00""/>
+                            <Setter TargetName=""Thumb"" Property=""Fill"" Value=""#07080A""/>
                             <Setter TargetName=""Thumb"" Property=""HorizontalAlignment"" Value=""Right""/>
                         </Trigger>
                         <Trigger Property=""IsMouseOver"" Value=""True"">
@@ -256,7 +257,7 @@ namespace T480sTuner.UI
                                 <RepeatButton Command=""Slider.DecreaseLarge"" Focusable=""False"">
                                     <RepeatButton.Template>
                                         <ControlTemplate TargetType=""RepeatButton"">
-                                            <Border Height=""4"" CornerRadius=""2"" Background=""#0EA5E9"" VerticalAlignment=""Center""/>
+                                            <Border Height=""4"" CornerRadius=""2"" Background=""#C8FF00"" VerticalAlignment=""Center""/>
                                         </ControlTemplate>
                                     </RepeatButton.Template>
                                 </RepeatButton>
@@ -274,10 +275,10 @@ namespace T480sTuner.UI
                                 <Thumb Width=""14"" Height=""14"">
                                     <Thumb.Template>
                                         <ControlTemplate TargetType=""Thumb"">
-                                            <Ellipse x:Name=""knob"" Fill=""#F8FAFC"" Stroke=""#0EA5E9"" StrokeThickness=""2""/>
+                                            <Ellipse x:Name=""knob"" Fill=""#F4F4F5"" Stroke=""#C8FF00"" StrokeThickness=""2""/>
                                             <ControlTemplate.Triggers>
                                                 <Trigger Property=""IsMouseOver"" Value=""True"">
-                                                    <Setter TargetName=""knob"" Property=""Fill"" Value=""#38BDF8""/>
+                                                    <Setter TargetName=""knob"" Property=""Fill"" Value=""#C8FF00""/>
                                                 </Trigger>
                                             </ControlTemplate.Triggers>
                                         </ControlTemplate>
