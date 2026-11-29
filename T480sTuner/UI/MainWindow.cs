@@ -494,6 +494,7 @@ namespace T480sTuner.UI
                 Foreground = ModernTheme.AccentGreen,
                 HorizontalAlignment = HorizontalAlignment.Right
             };
+            ModernTheme.SetTabular(_txtSideRamPct);
             ramRow.Children.Add(_txtSideRamPct);
 
             _txtSideRamDetail = new TextBlock
@@ -503,6 +504,7 @@ namespace T480sTuner.UI
                 Foreground = ModernTheme.TextMuted,
                 Margin = new Thickness(0, 3, 0, 8)
             };
+            ModernTheme.SetTabular(_txtSideRamDetail);
 
             _sideRamTrack = new Grid { Height = 7, Margin = new Thickness(0, 0, 0, 12) };
             _sideRamTrack.Children.Add(new Border
@@ -766,6 +768,7 @@ namespace T480sTuner.UI
             var statusGrid = new UniformGrid { Columns = 3, Margin = new Thickness(0, 0, 0, 14) };
 
             _txtDashRamBig = new TextBlock { Text = "-- / -- GB", FontSize = 17, FontWeight = FontWeights.Bold, Foreground = ModernTheme.AccentGreen };
+            ModernTheme.SetTabular(_txtDashRamBig);
             _txtDashRamSub = new TextBlock { Text = "Memuat status memori...", FontSize = 11.5, Foreground = ModernTheme.TextSecondary, Margin = new Thickness(0, 4, 0, 8) };
             _dashRamTrack = new Grid { Height = 5 };
             _dashRamTrack.Children.Add(new Border { Background = ModernTheme.BgInput, CornerRadius = new CornerRadius(2.5) });
@@ -809,7 +812,7 @@ namespace T480sTuner.UI
                 T480sProfile.BatteryEco,
                 UiIcons.Battery, string.Format("{0}{1}W/{2}W", eCust ? "Custom " : "Quiet ", e1, e2), ModernTheme.AccentGreen,
                 "Hemat Baterai (Quiet)",
-                string.Format("WinEPP 66 + TS EPP 168, PL1 {0}W / PL2 {1}W. Adem, kipas senyap, tetap responsif untuk multitasking.", e1, e2),
+                string.Format("PL1 {0}W / PL2 {1}W • WinEPP 66 • Kipas senyap & suhu adem.", e1, e2),
                 string.Format("Terapkan Hemat ({0}W/{1}W)", e1, e2),
                 0.45, 0.95,
                 new Thickness(0, 0, 8, 12)));
@@ -818,7 +821,7 @@ namespace T480sTuner.UI
                 T480sProfile.BalancedDaily,
                 UiIcons.Balance, string.Format("{0}{1}W/{2}W", bCust ? "Custom " : "Sweet ", b1, b2), ModernTheme.AccentBlue,
                 "Harian Seimbang",
-                string.Format("WinEPP 35 + TS EPP 90, PL1 {0}W / PL2 {1}W. Kerja kantoran, browsing, & coding mulus.", b1, b2),
+                string.Format("PL1 {0}W / PL2 {1}W • WinEPP 35 • Kerja, browsing & coding mulus.", b1, b2),
                 string.Format("Terapkan Seimbang ({0}W/{1}W)", b1, b2),
                 0.72, 0.72,
                 new Thickness(8, 0, 0, 12)));
@@ -827,7 +830,7 @@ namespace T480sTuner.UI
                 T480sProfile.PerformanceGaming,
                 UiIcons.Spark, string.Format("{0}{1}W/{2}W", pCust ? "Custom " : "Turbo ", p1, p2), ModernTheme.AccentAmber,
                 "Performa / Gaming",
-                string.Format("EPP 0, PL1 {0}W / PL2 {1}W, iGPU Max Perf & Active Cooling. Optimal untuk edit & gaming.", p1, p2),
+                string.Format("PL1 {0}W / PL2 {1}W • EPP 0 • iGPU Max & Active Cooling.", p1, p2),
                 string.Format("Terapkan Performa ({0}W/{1}W)", p1, p2),
                 0.88, 0.40,
                 new Thickness(0, 0, 8, 0)));
@@ -836,7 +839,7 @@ namespace T480sTuner.UI
                 T480sProfile.OverclockSustained,
                 UiIcons.Bolt, string.Format("{0}{1}W/{2}W", oCust ? "Custom " : "OC ", o1, o2), ModernTheme.AccentRed,
                 "Overclock Performa (Cooler Optimal)",
-                string.Format("Min/Max CPU 100%, EPP 0, ASPM Off + ThrottleStop PL1 {0}W / PL2 {1}W.", o1, o2),
+                string.Format("PL1 {0}W / PL2 {1}W • Min/Max 100% • EPP 0 & ASPM Off.", o1, o2),
                 string.Format("Aktifkan Overclock ({0}W/{1}W)", o1, o2),
                 1.00, 0.20,
                 new Thickness(8, 0, 0, 0)));
@@ -944,6 +947,7 @@ namespace T480sTuner.UI
                 FontWeight = FontWeights.SemiBold,
                 Margin = new Thickness(0, 2, 0, 0)
             };
+            ModernTheme.SetTabular(_txtCpuLiveStats);
             left.Children.Add(_txtCpuLiveStats);
             Grid.SetColumn(left, 0);
 
@@ -971,7 +975,7 @@ namespace T480sTuner.UI
             header.Children.Add(right);
             st.Children.Add(header);
 
-            // Chart Container
+            // Chart Container with Y-axis scale
             var chartBorder = new Border
             {
                 Background = ModernTheme.BgInput,
@@ -981,14 +985,41 @@ namespace T480sTuner.UI
                 Height = 96,
                 ClipToBounds = true
             };
+            var chartGrid = new Grid();
+            chartGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36) });
+            chartGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            double maxYScale = Math.Max(3.5, _hardware.MaxTurboGhz);
+            var yAxis = new Grid
+            {
+                Background = ModernTheme.BgSidebar,
+                Margin = new Thickness(0, 4, 0, 4)
+            };
+            yAxis.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            yAxis.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            yAxis.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            var yTop = new TextBlock { Text = string.Format("{0:0.0}G", maxYScale), FontSize = 9.5, Foreground = ModernTheme.TextMuted, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top };
+            var yMid = new TextBlock { Text = string.Format("{0:0.0}G", maxYScale / 2.0), FontSize = 9.5, Foreground = ModernTheme.TextMuted, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            var yBot = new TextBlock { Text = "0G", FontSize = 9.5, Foreground = ModernTheme.TextMuted, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom };
+            ModernTheme.SetTabular(yTop);
+            ModernTheme.SetTabular(yMid);
+            Grid.SetRow(yTop, 0);
+            Grid.SetRow(yMid, 1);
+            Grid.SetRow(yBot, 2);
+            yAxis.Children.Add(yTop);
+            yAxis.Children.Add(yMid);
+            yAxis.Children.Add(yBot);
+            Grid.SetColumn(yAxis, 0);
+            chartGrid.Children.Add(yAxis);
+
             _cpuChartCanvas = new Canvas { ClipToBounds = true };
             _cpuChartCanvas.SizeChanged += delegate { RedrawCpuChart(); };
 
             _cpuGhzArea = new Polygon
             {
                 Fill = new LinearGradientBrush(
-                    Color.FromArgb(75, 0, 132, 235),
-                    Color.FromArgb(5, 0, 132, 235),
+                    Color.FromArgb(72, 14, 165, 233),
+                    Color.FromArgb(4, 14, 165, 233),
                     90)
             };
             _cpuGhzLine = new Polyline
@@ -1008,7 +1039,9 @@ namespace T480sTuner.UI
             _cpuChartCanvas.Children.Add(_cpuGhzArea);
             _cpuChartCanvas.Children.Add(_cpuLoadLine);
             _cpuChartCanvas.Children.Add(_cpuGhzLine);
-            chartBorder.Child = _cpuChartCanvas;
+            Grid.SetColumn(_cpuChartCanvas, 1);
+            chartGrid.Children.Add(_cpuChartCanvas);
+            chartBorder.Child = chartGrid;
             st.Children.Add(chartBorder);
 
             // Legend row
@@ -1138,7 +1171,7 @@ namespace T480sTuner.UI
                 Background = ModernTheme.BgCardElevated,
                 BorderBrush = ModernTheme.BorderHover,
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(10),
+                CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(8, 2.5, 8, 2.5),
                 Margin = new Thickness(0, 0, 6, 0),
                 Cursor = System.Windows.Input.Cursors.Hand
@@ -1151,10 +1184,11 @@ namespace T480sTuner.UI
                 Background = ModernTheme.BgInput,
                 BorderBrush = ModernTheme.BorderSubtle,
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(10),
+                CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(8, 2.5, 8, 2.5)
             };
             var tagBlock = new TextBlock { Text = tagText, FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = accent };
+            ModernTheme.SetTabular(tagBlock);
             _modeTagLabels[profile] = tagBlock;
             pill.Child = tagBlock;
 
@@ -1201,6 +1235,7 @@ namespace T480sTuner.UI
                 Foreground = ModernTheme.TextMuted,
                 Margin = new Thickness(0, 5, 0, 0)
             };
+            ModernTheme.SetTabular(measuredTxt);
             _modeMeasuredLabels[profile] = measuredTxt;
             body.Children.Add(measuredTxt);
 
@@ -1800,6 +1835,7 @@ namespace T480sTuner.UI
                 Foreground = ModernTheme.AccentGreen,
                 VerticalAlignment = VerticalAlignment.Center
             };
+            ModernTheme.SetTabular(_txtHealthScore);
             Grid.SetColumn(_txtHealthScore, 0);
 
             var advStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 16, 0) };

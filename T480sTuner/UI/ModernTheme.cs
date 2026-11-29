@@ -7,21 +7,28 @@ namespace T480sTuner.UI
 {
     public static class ModernTheme
     {
-        public static readonly SolidColorBrush BgCanvas = BrushFromHex("#0F1115");
-        public static readonly SolidColorBrush BgSidebar = BrushFromHex("#15181E");
-        public static readonly SolidColorBrush BgCard = BrushFromHex("#1B1F27");
-        public static readonly SolidColorBrush BgCardElevated = BrushFromHex("#232833");
-        public static readonly SolidColorBrush BgInput = BrushFromHex("#12151B");
-        public static readonly SolidColorBrush BorderSubtle = BrushFromHex("#282E3A");
-        public static readonly SolidColorBrush BorderHover = BrushFromHex("#3B4456");
-        public static readonly SolidColorBrush TextPrimary = BrushFromHex("#F1F5F9");
+        // Precision Telemetry Dark Palette
+        public static readonly SolidColorBrush BgCanvas = BrushFromHex("#0B0D11");
+        public static readonly SolidColorBrush BgSidebar = BrushFromHex("#10131A");
+        public static readonly SolidColorBrush BgCard = BrushFromHex("#161A23");
+        public static readonly SolidColorBrush BgCardElevated = BrushFromHex("#1D222E");
+        public static readonly SolidColorBrush BgInput = BrushFromHex("#0E1117");
+        public static readonly SolidColorBrush BorderSubtle = BrushFromHex("#222836");
+        public static readonly SolidColorBrush BorderHover = BrushFromHex("#364054");
+        public static readonly SolidColorBrush TextPrimary = BrushFromHex("#F8FAFC");
         public static readonly SolidColorBrush TextSecondary = BrushFromHex("#94A3B8");
         public static readonly SolidColorBrush TextMuted = BrushFromHex("#64748B");
 
-        public static readonly SolidColorBrush AccentRed = BrushFromHex("#E2231A");
-        public static readonly SolidColorBrush AccentBlue = BrushFromHex("#0084EB");
-        public static readonly SolidColorBrush AccentGreen = BrushFromHex("#22C55E");
+        public static readonly SolidColorBrush AccentRed = BrushFromHex("#EF4444");
+        public static readonly SolidColorBrush AccentBlue = BrushFromHex("#0EA5E9");
+        public static readonly SolidColorBrush AccentGreen = BrushFromHex("#10B981");
         public static readonly SolidColorBrush AccentAmber = BrushFromHex("#F59E0B");
+
+        public static void SetTabular(System.Windows.Controls.TextBlock tb)
+        {
+            if (tb != null)
+                System.Windows.Documents.Typography.SetNumeralAlignment(tb, FontNumeralAlignment.Tabular);
+        }
 
         static ModernTheme()
         {
@@ -44,9 +51,9 @@ namespace T480sTuner.UI
 
     <!-- Modern Primary / Accent Button with crisp hover & focus states -->
     <Style x:Key=""ModernButton"" TargetType=""Button"">
-        <Setter Property=""Foreground"" Value=""#F1F5F9""/>
-        <Setter Property=""Background"" Value=""#232833""/>
-        <Setter Property=""BorderBrush"" Value=""#353D4D""/>
+        <Setter Property=""Foreground"" Value=""#F8FAFC""/>
+        <Setter Property=""Background"" Value=""#1D222E""/>
+        <Setter Property=""BorderBrush"" Value=""#2C3445""/>
         <Setter Property=""BorderThickness"" Value=""1""/>
         <Setter Property=""Padding"" Value=""14,8""/>
         <Setter Property=""FontSize"" Value=""12.5""/>
@@ -60,20 +67,20 @@ namespace T480sTuner.UI
                             Background=""{TemplateBinding Background}""
                             BorderBrush=""{TemplateBinding BorderBrush}""
                             BorderThickness=""{TemplateBinding BorderThickness}""
-                            CornerRadius=""8""
+                            CornerRadius=""7""
                             Padding=""{TemplateBinding Padding}"">
                         <ContentPresenter HorizontalAlignment=""Center"" VerticalAlignment=""Center""/>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property=""IsMouseOver"" Value=""True"">
-                            <Setter TargetName=""bd"" Property=""Opacity"" Value=""0.88""/>
-                            <Setter TargetName=""bd"" Property=""BorderBrush"" Value=""#64748B""/>
+                            <Setter TargetName=""bd"" Property=""Opacity"" Value=""0.90""/>
+                            <Setter TargetName=""bd"" Property=""BorderBrush"" Value=""#475569""/>
                         </Trigger>
                         <Trigger Property=""IsPressed"" Value=""True"">
-                            <Setter TargetName=""bd"" Property=""Opacity"" Value=""0.74""/>
+                            <Setter TargetName=""bd"" Property=""Opacity"" Value=""0.76""/>
                         </Trigger>
                         <Trigger Property=""IsKeyboardFocused"" Value=""True"">
-                            <Setter TargetName=""bd"" Property=""BorderBrush"" Value=""#93C5FD""/>
+                            <Setter TargetName=""bd"" Property=""BorderBrush"" Value=""#38BDF8""/>
                         </Trigger>
                         <Trigger Property=""IsEnabled"" Value=""False"">
                             <Setter TargetName=""bd"" Property=""Opacity"" Value=""0.45""/>
@@ -84,6 +91,13 @@ namespace T480sTuner.UI
         </Setter>
     </Style>
 
+    <!-- Subtle Secondary Button -->
+    <Style x:Key=""SecondaryButton"" TargetType=""Button"" BasedOn=""{StaticResource ModernButton}"">
+        <Setter Property=""Background"" Value=""#161A23""/>
+        <Setter Property=""BorderBrush"" Value=""#222836""/>
+        <Setter Property=""Foreground"" Value=""#CBD5E1""/>
+    </Style>
+
     <!-- Modern Toggle Switch -->
     <Style x:Key=""ToggleSwitch"" TargetType=""CheckBox"">
         <Setter Property=""Cursor"" Value=""Hand""/>
@@ -91,20 +105,20 @@ namespace T480sTuner.UI
         <Setter Property=""Template"">
             <Setter.Value>
                 <ControlTemplate TargetType=""CheckBox"">
-                    <Border x:Name=""Track"" Width=""44"" Height=""24"" CornerRadius=""12""
-                            Background=""#2A303D"" BorderBrush=""#3A4252"" BorderThickness=""1"">
-                        <Ellipse x:Name=""Thumb"" Width=""18"" Height=""18"" Fill=""#CBD5E1""
+                    <Border x:Name=""Track"" Width=""42"" Height=""22"" CornerRadius=""11""
+                            Background=""#1D222E"" BorderBrush=""#2C3445"" BorderThickness=""1"">
+                        <Ellipse x:Name=""Thumb"" Width=""16"" Height=""16"" Fill=""#94A3B8""
                                  HorizontalAlignment=""Left"" Margin=""2,0,2,0""/>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property=""IsChecked"" Value=""True"">
-                            <Setter TargetName=""Track"" Property=""Background"" Value=""#0084EB""/>
-                            <Setter TargetName=""Track"" Property=""BorderBrush"" Value=""#38A3F5""/>
+                            <Setter TargetName=""Track"" Property=""Background"" Value=""#0EA5E9""/>
+                            <Setter TargetName=""Track"" Property=""BorderBrush"" Value=""#38BDF8""/>
                             <Setter TargetName=""Thumb"" Property=""Fill"" Value=""#FFFFFF""/>
                             <Setter TargetName=""Thumb"" Property=""HorizontalAlignment"" Value=""Right""/>
                         </Trigger>
                         <Trigger Property=""IsMouseOver"" Value=""True"">
-                            <Setter TargetName=""Track"" Property=""BorderBrush"" Value=""#64748B""/>
+                            <Setter TargetName=""Track"" Property=""BorderBrush"" Value=""#475569""/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -114,10 +128,10 @@ namespace T480sTuner.UI
 
     <!-- Dark TextBox -->
     <Style TargetType=""TextBox"">
-        <Setter Property=""Background"" Value=""#12151B""/>
-        <Setter Property=""Foreground"" Value=""#F1F5F9""/>
-        <Setter Property=""CaretBrush"" Value=""#F1F5F9""/>
-        <Setter Property=""BorderBrush"" Value=""#2E3543""/>
+        <Setter Property=""Background"" Value=""#0E1117""/>
+        <Setter Property=""Foreground"" Value=""#F8FAFC""/>
+        <Setter Property=""CaretBrush"" Value=""#F8FAFC""/>
+        <Setter Property=""BorderBrush"" Value=""#222836""/>
         <Setter Property=""BorderThickness"" Value=""1""/>
         <Setter Property=""Padding"" Value=""10,7""/>
         <Setter Property=""FontSize"" Value=""12.5""/>
@@ -132,10 +146,10 @@ namespace T480sTuner.UI
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property=""IsMouseOver"" Value=""True"">
-                            <Setter TargetName=""bd"" Property=""BorderBrush"" Value=""#475569""/>
+                            <Setter TargetName=""bd"" Property=""BorderBrush"" Value=""#364054""/>
                         </Trigger>
                         <Trigger Property=""IsKeyboardFocused"" Value=""True"">
-                            <Setter TargetName=""bd"" Property=""BorderBrush"" Value=""#0084EB""/>
+                            <Setter TargetName=""bd"" Property=""BorderBrush"" Value=""#0EA5E9""/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -145,9 +159,9 @@ namespace T480sTuner.UI
 
     <!-- Dark ComboBox -->
     <Style TargetType=""ComboBox"">
-        <Setter Property=""Foreground"" Value=""#F1F5F9""/>
-        <Setter Property=""Background"" Value=""#12151B""/>
-        <Setter Property=""BorderBrush"" Value=""#2E3543""/>
+        <Setter Property=""Foreground"" Value=""#F8FAFC""/>
+        <Setter Property=""Background"" Value=""#0E1117""/>
+        <Setter Property=""BorderBrush"" Value=""#222836""/>
         <Setter Property=""BorderThickness"" Value=""1""/>
         <Setter Property=""Padding"" Value=""10,6""/>
         <Setter Property=""FontSize"" Value=""12.5""/>
@@ -178,7 +192,7 @@ namespace T480sTuner.UI
                                     </Border>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property=""IsMouseOver"" Value=""True"">
-                                            <Setter TargetName=""bd"" Property=""BorderBrush"" Value=""#475569""/>
+                                            <Setter TargetName=""bd"" Property=""BorderBrush"" Value=""#364054""/>
                                         </Trigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
@@ -189,7 +203,7 @@ namespace T480sTuner.UI
                                           Margin=""10,6,28,6""
                                           VerticalAlignment=""Center"" HorizontalAlignment=""Left""/>
                         <Popup IsOpen=""{TemplateBinding IsDropDownOpen}"" Placement=""Bottom"" AllowsTransparency=""True"" Focusable=""False"">
-                            <Border Background=""#1B1F27"" BorderBrush=""#3B4456"" BorderThickness=""1"" CornerRadius=""7""
+                            <Border Background=""#161A23"" BorderBrush=""#364054"" BorderThickness=""1"" CornerRadius=""7""
                                     MinWidth=""{TemplateBinding ActualWidth}"" Margin=""0,4,0,0"" Padding=""4"">
                                 <ScrollViewer MaxHeight=""220"">
                                     <ItemsPresenter/>
@@ -203,7 +217,7 @@ namespace T480sTuner.UI
         <Setter Property=""ItemContainerStyle"">
             <Setter.Value>
                 <Style TargetType=""ComboBoxItem"">
-                    <Setter Property=""Foreground"" Value=""#F1F5F9""/>
+                    <Setter Property=""Foreground"" Value=""#F8FAFC""/>
                     <Setter Property=""Padding"" Value=""8,6""/>
                     <Setter Property=""Template"">
                         <Setter.Value>
@@ -213,10 +227,10 @@ namespace T480sTuner.UI
                                 </Border>
                                 <ControlTemplate.Triggers>
                                     <Trigger Property=""IsHighlighted"" Value=""True"">
-                                        <Setter TargetName=""bd"" Property=""Background"" Value=""#2A3140""/>
+                                        <Setter TargetName=""bd"" Property=""Background"" Value=""#1D222E""/>
                                     </Trigger>
                                     <Trigger Property=""IsSelected"" Value=""True"">
-                                        <Setter TargetName=""bd"" Property=""Background"" Value=""#0084EB""/>
+                                        <Setter TargetName=""bd"" Property=""Background"" Value=""#0EA5E9""/>
                                     </Trigger>
                                 </ControlTemplate.Triggers>
                             </ControlTemplate>
@@ -227,10 +241,60 @@ namespace T480sTuner.UI
         </Setter>
     </Style>
 
+    <!-- Sleek Dark Slider -->
+    <Style TargetType=""Slider"">
+        <Setter Property=""Focusable"" Value=""False""/>
+        <Setter Property=""SnapsToDevicePixels"" Value=""True""/>
+        <Setter Property=""Cursor"" Value=""Hand""/>
+        <Setter Property=""Template"">
+            <Setter.Value>
+                <ControlTemplate TargetType=""Slider"">
+                    <Grid VerticalAlignment=""Center"" Height=""24"">
+                        <Border Height=""4"" CornerRadius=""2"" Background=""#222836"" VerticalAlignment=""Center""/>
+                        <Track x:Name=""PART_Track"">
+                            <Track.DecreaseRepeatButton>
+                                <RepeatButton Command=""Slider.DecreaseLarge"" Focusable=""False"">
+                                    <RepeatButton.Template>
+                                        <ControlTemplate TargetType=""RepeatButton"">
+                                            <Border Height=""4"" CornerRadius=""2"" Background=""#0EA5E9"" VerticalAlignment=""Center""/>
+                                        </ControlTemplate>
+                                    </RepeatButton.Template>
+                                </RepeatButton>
+                            </Track.DecreaseRepeatButton>
+                            <Track.IncreaseRepeatButton>
+                                <RepeatButton Command=""Slider.IncreaseLarge"" Focusable=""False"">
+                                    <RepeatButton.Template>
+                                        <ControlTemplate TargetType=""RepeatButton"">
+                                            <Border Height=""4"" Background=""Transparent"" VerticalAlignment=""Center""/>
+                                        </ControlTemplate>
+                                    </RepeatButton.Template>
+                                </RepeatButton>
+                            </Track.IncreaseRepeatButton>
+                            <Track.Thumb>
+                                <Thumb Width=""14"" Height=""14"">
+                                    <Thumb.Template>
+                                        <ControlTemplate TargetType=""Thumb"">
+                                            <Ellipse x:Name=""knob"" Fill=""#F8FAFC"" Stroke=""#0EA5E9"" StrokeThickness=""2""/>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property=""IsMouseOver"" Value=""True"">
+                                                    <Setter TargetName=""knob"" Property=""Fill"" Value=""#38BDF8""/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Thumb.Template>
+                                </Thumb>
+                            </Track.Thumb>
+                        </Track>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- Slim Dark ScrollBar -->
     <Style TargetType=""ScrollBar"">
-        <Setter Property=""Width"" Value=""8""/>
-        <Setter Property=""MinWidth"" Value=""8""/>
+        <Setter Property=""Width"" Value=""6""/>
+        <Setter Property=""MinWidth"" Value=""6""/>
         <Setter Property=""Background"" Value=""Transparent""/>
         <Setter Property=""Template"">
             <Setter.Value>
@@ -241,7 +305,12 @@ namespace T480sTuner.UI
                                 <Thumb>
                                     <Thumb.Template>
                                         <ControlTemplate TargetType=""Thumb"">
-                                            <Border Background=""#363E4D"" CornerRadius=""4"" Margin=""1""/>
+                                            <Border x:Name=""tbd"" Background=""#2C3445"" CornerRadius=""3"" Margin=""1""/>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property=""IsMouseOver"" Value=""True"">
+                                                    <Setter TargetName=""tbd"" Property=""Background"" Value=""#475569""/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
                                         </ControlTemplate>
                                     </Thumb.Template>
                                 </Thumb>
