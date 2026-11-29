@@ -24,8 +24,8 @@ namespace T480sTuner.UI
             int curPl1, int curPl2, int curSstMin, int curSstMax, int curTsEpp, int curWinEpp)
         {
             Title = "Edit Preset — " + profileTitle;
-            Width = 440;
-            Height = 400;
+            Width = 480;
+            SizeToContent = SizeToContent.Height;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             ResizeMode = ResizeMode.NoResize;
             Background = ModernTheme.BgCanvas;
