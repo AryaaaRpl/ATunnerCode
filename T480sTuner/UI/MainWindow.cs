@@ -170,6 +170,13 @@ namespace T480sTuner.UI
         private string _latestReleaseUrl = UpdateChecker.ReleasesPageUrl;
         private PasswordBox _txtGeminiKey;
         private TextBlock _txtAiResult;
+        private Border _aiStructuredCard;
+        private TextBlock _txtAiMode;
+        private TextBlock _txtAiTdp;
+        private TextBlock _txtAiEpp;
+        private TextBlock _txtAiRam;
+        private TextBlock _txtAiReasoning;
+        private StackPanel _aiNotesPanel;
         private Button _btnApplyAi;
         private AiPresetRecommendation _latestAiRec;
 
@@ -2212,13 +2219,77 @@ namespace T480sTuner.UI
                 TextWrapping = TextWrapping.Wrap,
                 LineHeight = 17
             };
-            ModernTheme.SetTabular(_txtAiResult);
             aiPanel.Children.Add(_txtAiResult);
 
-            _btnApplyAi = CreateButton("Terapkan Saran AI ke Sistem", ModernTheme.AccentGreen, ModernTheme.AccentGreen);
+            // Modern Structured AI Output Card
+            _aiStructuredCard = new Border
+            {
+                Background = ModernTheme.BgInput,
+                BorderBrush = ModernTheme.BorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(14),
+                Margin = new Thickness(0, 4, 0, 0),
+                Visibility = Visibility.Collapsed
+            };
+            var aiInner = new StackPanel();
+
+            var metricStrip = new UniformGrid { Columns = 4, Margin = new Thickness(0, 0, 0, 12) };
+            _txtAiMode = new TextBlock { Text = "--", FontSize = 14.5, FontWeight = FontWeights.Bold, Foreground = ModernTheme.AccentVolt };
+            _txtAiTdp = new TextBlock { Text = "--W / --W", FontSize = 14.5, FontWeight = FontWeights.Bold, Foreground = ModernTheme.AccentBlue };
+            _txtAiEpp = new TextBlock { Text = "--", FontSize = 14.5, FontWeight = FontWeights.Bold, Foreground = ModernTheme.AccentGreen };
+            _txtAiRam = new TextBlock { Text = ">= --%", FontSize = 14.5, FontWeight = FontWeights.Bold, Foreground = ModernTheme.AccentAmber };
+            ModernTheme.SetTabular(_txtAiTdp);
+            ModernTheme.SetTabular(_txtAiEpp);
+            ModernTheme.SetTabular(_txtAiRam);
+
+            metricStrip.Children.Add(CreateAiStatPill("MODE DISARANKAN", _txtAiMode, new Thickness(0, 0, 6, 0)));
+            metricStrip.Children.Add(CreateAiStatPill("BATAS DAYA (PL1/PL2)", _txtAiTdp, new Thickness(3, 0, 3, 0)));
+            metricStrip.Children.Add(CreateAiStatPill("SHIFTER EPP", _txtAiEpp, new Thickness(3, 0, 3, 0)));
+            metricStrip.Children.Add(CreateAiStatPill("AUTO-CLEAN RAM", _txtAiRam, new Thickness(6, 0, 0, 0)));
+            aiInner.Children.Add(metricStrip);
+
+            var reasonBox = new Border
+            {
+                Background = ModernTheme.BgSidebar,
+                BorderBrush = ModernTheme.BorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(12, 10, 12, 10),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            var reasonStack = new StackPanel();
+            var reasonHdr = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 4) };
+            var sparkIc = UiIcons.CreateIcon(UiIcons.Spark, ModernTheme.AccentVolt, 13);
+            sparkIc.VerticalAlignment = VerticalAlignment.Center;
+            sparkIc.Margin = new Thickness(0, 0, 6, 0);
+            reasonHdr.Children.Add(sparkIc);
+            reasonHdr.Children.Add(new TextBlock
+            {
+                Text = "Analisis Konteks AI",
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.TextPrimary
+            });
+            reasonStack.Children.Add(reasonHdr);
+            _txtAiReasoning = new TextBlock
+            {
+                Text = "",
+                FontSize = 12,
+                Foreground = ModernTheme.TextSecondary,
+                TextWrapping = TextWrapping.Wrap,
+                LineHeight = 17.5
+            };
+            reasonStack.Children.Add(_txtAiReasoning);
+            reasonBox.Child = reasonStack;
+            aiInner.Children.Add(reasonBox);
+
+            _aiNotesPanel = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
+            aiInner.Children.Add(_aiNotesPanel);
+
+            var footerRow = new Grid();
+            _btnApplyAi = CreateButton("Terapkan Saran AI ke Sistem", ModernTheme.AccentVolt, ModernTheme.AccentVolt);
             _btnApplyAi.HorizontalAlignment = HorizontalAlignment.Left;
-            _btnApplyAi.Margin = new Thickness(0, 10, 0, 0);
-            _btnApplyAi.Visibility = Visibility.Collapsed;
             _btnApplyAi.Click += delegate
             {
                 if (_latestAiRec == null || !_latestAiRec.Success) return;
@@ -2230,12 +2301,49 @@ namespace T480sTuner.UI
                 Log(string.Format("Saran AI diterapkan: Mode={0}, PL1={1}W, PL2={2}W, RAM Threshold={3}%",
                     prof, _latestAiRec.SuggestedPl1Watts, _latestAiRec.SuggestedPl2Watts, _latestAiRec.RamAutoCleanThresholdPct));
             };
-            aiPanel.Children.Add(_btnApplyAi);
+            footerRow.Children.Add(_btnApplyAi);
+            footerRow.Children.Add(new TextBlock
+            {
+                Text = "Divalidasi Safety Guardrails (ClampToSafeBounds)",
+                FontSize = 10.8,
+                Foreground = ModernTheme.TextMuted,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            aiInner.Children.Add(footerRow);
+
+            _aiStructuredCard.Child = aiInner;
+            aiPanel.Children.Add(_aiStructuredCard);
 
             stack.Children.Add(aiCard);
 
             RefreshActivityUi();
             return stack;
+        }
+
+        private Border CreateAiStatPill(string label, TextBlock valueBlock, Thickness margin)
+        {
+            var b = new Border
+            {
+                Background = ModernTheme.BgSidebar,
+                BorderBrush = ModernTheme.BorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(10, 8, 10, 8),
+                Margin = margin
+            };
+            var st = new StackPanel();
+            st.Children.Add(new TextBlock
+            {
+                Text = label,
+                FontSize = 9.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.TextMuted,
+                Margin = new Thickness(0, 0, 0, 3)
+            });
+            st.Children.Add(valueBlock);
+            b.Child = st;
+            return b;
         }
 
         private void CheckForUpdateAsync()
@@ -2277,20 +2385,53 @@ namespace T480sTuner.UI
                     _latestAiRec = rec;
                     if (rec.Success)
                     {
-                        string notes = rec.SafetyNotes.Count > 0 ? "\nCatatan: " + string.Join(" | ", rec.SafetyNotes.ToArray()) : "";
-                        _txtAiResult.Text = string.Format(
-                            "Rekomendasi: {0}  •  PL1 {1}W / PL2 {2}W  •  EPP {3}  •  Auto-Clean RAM >= {4}%\nAlasan: {5}{6}",
-                            rec.RecommendedMode, rec.SuggestedPl1Watts, rec.SuggestedPl2Watts, rec.SuggestedEpp,
-                            rec.RamAutoCleanThresholdPct, rec.ReasoningId, notes);
-                        _txtAiResult.Foreground = ModernTheme.TextPrimary;
-                        _btnApplyAi.Visibility = Visibility.Visible;
+                        _txtAiResult.Visibility = Visibility.Collapsed;
+                        _aiStructuredCard.Visibility = Visibility.Visible;
+                        _txtAiMode.Text = rec.RecommendedMode;
+                        _txtAiTdp.Text = string.Format("{0}W / {1}W", rec.SuggestedPl1Watts, rec.SuggestedPl2Watts);
+                        _txtAiEpp.Text = rec.SuggestedEpp.ToString();
+                        _txtAiRam.Text = string.Format(">= {0}%", rec.RamAutoCleanThresholdPct);
+                        _txtAiReasoning.Text = rec.ReasoningId;
+
+                        _aiNotesPanel.Children.Clear();
+                        foreach (string note in rec.SafetyNotes)
+                        {
+                            var nBorder = new Border
+                            {
+                                Background = ModernTheme.BgCardElevated,
+                                BorderBrush = ModernTheme.BorderSubtle,
+                                BorderThickness = new Thickness(1),
+                                CornerRadius = new CornerRadius(6),
+                                Padding = new Thickness(10, 6, 10, 6),
+                                Margin = new Thickness(0, 0, 0, 5)
+                            };
+                            var nStack = new StackPanel { Orientation = Orientation.Horizontal };
+                            nStack.Children.Add(new Ellipse
+                            {
+                                Width = 6,
+                                Height = 6,
+                                Fill = ModernTheme.AccentAmber,
+                                VerticalAlignment = VerticalAlignment.Center,
+                                Margin = new Thickness(0, 0, 8, 0)
+                            });
+                            nStack.Children.Add(new TextBlock
+                            {
+                                Text = note,
+                                FontSize = 11.2,
+                                Foreground = ModernTheme.TextSecondary,
+                                TextWrapping = TextWrapping.Wrap
+                            });
+                            nBorder.Child = nStack;
+                            _aiNotesPanel.Children.Add(nBorder);
+                        }
                         Log("Rekomendasi Gemini AI diterima: " + rec.RecommendedMode);
                     }
                     else
                     {
+                        _aiStructuredCard.Visibility = Visibility.Collapsed;
+                        _txtAiResult.Visibility = Visibility.Visible;
                         _txtAiResult.Text = "Gagal: " + rec.ErrorMessage;
                         _txtAiResult.Foreground = ModernTheme.AccentAmber;
-                        _btnApplyAi.Visibility = Visibility.Collapsed;
                         Log("Gemini AI Advisor: " + rec.ErrorMessage);
                     }
                 }));
