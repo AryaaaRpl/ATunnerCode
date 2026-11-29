@@ -23,8 +23,8 @@ Untuk rancangan jangka panjang menuju *Universal Open-Source Laptop Tuner + AI A
 |---|---|---|
 | **Fase 1** | **Selesai** | Tuning ThinkPad T480s, engine native `WinMemoryCleaner`, integrasi ThrottleStop 9.6, Notifikasi Background, & Audit Transparansi |
 | **Fase 2** | **Selesai** | **3-Layer Adaptive TDP/EPP Engine** (Intel U/P/H & AMD), **Preset Editor**, **Kalibrasi Pendingin 15 Detik**, **Battery Charge Threshold (ThinkPad `PWRMGRV` / OEM Smart Care)**, **Pitwall Telemetry UI**, & **Video Showcase (Remotion)** |
-| **Fase 3** | Berikutnya | Privacy-First Screen Time & Activity Context Tracker (*Activity & Insights*) |
-| **Fase 4** | Rencana | Integrasi Gemini Interactions API (BYOK), In-App GitHub Release Notifier, CI, & Rilis Publik MIT |
+| **Fase 3** | **Selesai** | **Privacy-First Screen Time Engine** (`GetForegroundWindow` + `GetLastInputInfo` lokal 5 detik, kategorisasi otomatis, & tab **Activity & Insights**) |
+| **Fase 4** | Berikutnya | Integrasi Gemini Interactions API (BYOK), In-App GitHub Release Notifier, CI, & Rilis Publik MIT |
 
 ---
 
@@ -51,6 +51,9 @@ Untuk rancangan jangka panjang menuju *Universal Open-Source Laptop Tuner + AI A
   - **Health Score (`0–100`)**, laporan **BatteryReport** (*Design vs Full Charge Capacity*, *Wear Level %*, *Cycle Count*), **SSD & SMART**, **Folder Temp Cleaner**, **Event ID 37** (*Power Throttling*), **ACPI Thermal**, serta **Audit Service 2-Kolom**.
 - **Video Showcase (Remotion)**
   - Proyek animasi showcase Full HD (`1920×1080`, 30 fps) tersedia di folder [showcase-video](showcase-video/README.md) (`ATunnerCodeShowcase`).
+- **Privacy-First Screen Time Engine (Tab *Activity & Insights*)**
+  - Pelacak aktivitas lokal ringan setiap 5 detik menggunakan `GetForegroundWindow`, `GetWindowThreadProcessId`, dan `GetLastInputInfo` — **tanpa keylogger, tanpa screenshot, dan tanpa membaca URL/judul tab**.
+  - Mengelompokkan aktivitas otomatis (*Work / Coding*, *Gaming / 3D*, *Media / Browsing*, *Idle*, *System*) beserta rasio pemakaian **AC vs Baterai**, daftar aplikasi teratas hari ini, serta ringkasan 7 hari di `ATunnerCode.screentime.json`.
 
 ---
 

@@ -153,6 +153,16 @@ namespace T480sTuner.UI
         private TextBox _txtBattStopPct;
         private TextBlock _txtBattThresholdInfo;
         private DateTime _lastBatteryCareAlert = DateTime.MinValue;
+        private readonly ScreenTimeEngine _screenTime = new ScreenTimeEngine();
+        private DateTime _lastScreenTimeSample = DateTime.Now;
+        private CheckBox _chkScreenTimeEnabled;
+        private TextBlock _txtActSummary7d;
+        private TextBlock _txtActTodayTotal;
+        private TextBlock _txtActDominant;
+        private TextBlock _txtActPowerRatio;
+        private TextBlock _txtActCurrentApp;
+        private StackPanel _actCategoryBarsPanel;
+        private StackPanel _actTopAppsPanel;
 
         // Activity Log
         private TextBox _txtLog;
@@ -255,6 +265,7 @@ namespace T480sTuner.UI
             _pages.Add(BuildThrottleStopPage());
             _pages.Add(BuildTweaksPage());
             _pages.Add(BuildHealthPage());
+            _pages.Add(BuildActivityPage());
 
             foreach (var p in _pages)
             {
@@ -523,6 +534,7 @@ namespace T480sTuner.UI
             navList.Children.Add(CreateNavItem(3, UiIcons.Bolt, "TDP, PL1/PL2 & OC", "ThrottleStop 9.6 & Boost"));
             navList.Children.Add(CreateNavItem(4, UiIcons.Sliders, "Optimasi Sistem", "Service & latensi net"));
             navList.Children.Add(CreateNavItem(5, UiIcons.Shield, "Kesehatan & Audit", "Baterai, SSD & transparansi"));
+            navList.Children.Add(CreateNavItem(6, UiIcons.Activity, "Activity & Insights", "Screen time lokal & konteks"));
 
             dock.Children.Add(navList);
             outer.Child = dock;
@@ -1998,6 +2010,226 @@ namespace T480sTuner.UI
             return stack;
         }
 
+        private UIElement BuildActivityPage()
+        {
+            var stack = new StackPanel();
+            stack.Children.Add(CreatePageHeader(
+                "Activity & Insights (Privacy-First Screen Time)",
+                "Pelacak aktivitas lokal berbasis nama proses & waktu idle (GetForegroundWindow + GetLastInputInfo setiap 5 detik). Tidak ada keylogger, tidak ada screenshot, dan tidak membaca URL/judul tab."));
+
+            // Top Summary Strip
+            var topGrid = new UniformGrid { Columns = 3, Margin = new Thickness(0, 0, 0, 12) };
+
+            _txtActTodayTotal = new TextBlock { Text = "0m", FontSize = 20, FontWeight = FontWeights.Bold, Foreground = ModernTheme.AccentVolt };
+            ModernTheme.SetTabular(_txtActTodayTotal);
+            _txtActCurrentApp = new TextBlock { Text = "Aplikasi aktif: Memantau...", FontSize = 11.2, Foreground = ModernTheme.TextSecondary, Margin = new Thickness(0, 4, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
+            topGrid.Children.Add(CreateMetricCard("Total Screen Time Hari Ini", _txtActTodayTotal, _txtActCurrentApp, new Thickness(0, 0, 6, 0)));
+
+            _txtActDominant = new TextBlock { Text = "Work / Coding", FontSize = 18, FontWeight = FontWeights.Bold, Foreground = ModernTheme.AccentBlue };
+            _txtActSummary7d = new TextBlock { Text = "Mengumpulkan data 7 hari...", FontSize = 11.2, Foreground = ModernTheme.TextSecondary, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap };
+            topGrid.Children.Add(CreateMetricCard("Konteks Dominan & Saran", _txtActDominant, _txtActSummary7d, new Thickness(3, 0, 3, 0)));
+
+            _txtActPowerRatio = new TextBlock { Text = "--% AC / --% Bat", FontSize = 18, FontWeight = FontWeights.Bold, Foreground = ModernTheme.AccentGreen };
+            ModernTheme.SetTabular(_txtActPowerRatio);
+            var ratioSub = new TextBlock { Text = "Proporsi pemakaian daya hari ini", FontSize = 11.2, Foreground = ModernTheme.TextSecondary, Margin = new Thickness(0, 4, 0, 0) };
+            topGrid.Children.Add(CreateMetricCard("Pola Daya (AC vs Baterai)", _txtActPowerRatio, ratioSub, new Thickness(6, 0, 0, 0)));
+
+            stack.Children.Add(topGrid);
+
+            // Split: Left Category Breakdown | Right Top Apps
+            var split = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+            split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var catCard = CreateGroupCard("Distribusi Kategori Hari Ini");
+            catCard.Margin = new Thickness(0, 0, 6, 0);
+            _actCategoryBarsPanel = (StackPanel)catCard.Child;
+            Grid.SetColumn(catCard, 0);
+            split.Children.Add(catCard);
+
+            var appsCard = CreateGroupCard("Aplikasi Teratas Hari Ini");
+            appsCard.Margin = new Thickness(6, 0, 0, 0);
+            _actTopAppsPanel = (StackPanel)appsCard.Child;
+            Grid.SetColumn(appsCard, 1);
+            split.Children.Add(appsCard);
+
+            stack.Children.Add(split);
+
+            // Controls Card
+            var ctrlCard = CreateGroupCard("Kontrol Privacy-First Tracker");
+            var ctrlPanel = (StackPanel)ctrlCard.Child;
+            var ctrlRow = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+
+            _chkScreenTimeEnabled = new CheckBox
+            {
+                Style = (Style)Resources["ToggleSwitch"],
+                IsChecked = _settings.ScreenTimeEnabled,
+                Margin = new Thickness(0, 0, 10, 0)
+            };
+            _chkScreenTimeEnabled.Click += delegate
+            {
+                _settings.ScreenTimeEnabled = (_chkScreenTimeEnabled.IsChecked == true);
+                _settings.Save();
+                Log(_settings.ScreenTimeEnabled ? "Screen Time Tracker diaktifkan." : "Screen Time Tracker dijeda.");
+            };
+            ctrlRow.Children.Add(_chkScreenTimeEnabled);
+            ctrlRow.Children.Add(new TextBlock
+            {
+                Text = "Aktifkan Tracker Lokal (5 detik, simpan ke ATunnerCode.screentime.json)",
+                FontSize = 12,
+                Foreground = ModernTheme.TextPrimary,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 18, 0)
+            });
+
+            var btnRefreshAct = CreateButton("Refresh", ModernTheme.AccentBlue, ModernTheme.AccentBlue);
+            btnRefreshAct.Padding = new Thickness(12, 6, 12, 6);
+            btnRefreshAct.FontSize = 11.5;
+            btnRefreshAct.Margin = new Thickness(0, 0, 8, 0);
+            btnRefreshAct.Click += delegate { RefreshActivityUi(); };
+            ctrlRow.Children.Add(btnRefreshAct);
+
+            var btnResetAct = CreateButton("Reset Hari Ini", ModernTheme.BgCardElevated, ModernTheme.BorderHover);
+            btnResetAct.Padding = new Thickness(12, 6, 12, 6);
+            btnResetAct.FontSize = 11.5;
+            btnResetAct.Click += delegate
+            {
+                _screenTime.ResetToday();
+                RefreshActivityUi();
+                Log("Data Screen Time hari ini direset.");
+            };
+            ctrlRow.Children.Add(btnResetAct);
+
+            ctrlPanel.Children.Add(ctrlRow);
+            stack.Children.Add(ctrlCard);
+
+            RefreshActivityUi();
+            return stack;
+        }
+
+        private void RefreshActivityUi()
+        {
+            if (_txtActTodayTotal == null) return;
+            var snap = _screenTime.GetTodaySnapshot();
+            _txtActTodayTotal.Text = ScreenTimeEngine.FormatDuration(snap.TotalSeconds);
+            _txtActCurrentApp.Text = string.Format("Aktif: {0} ({1})", _screenTime.CurrentProcess, _screenTime.CurrentCategory);
+
+            string domCat;
+            bool mostlyBatt;
+            string summary7d = _screenTime.Get7DaySummaryText(out domCat, out mostlyBatt);
+            _txtActDominant.Text = domCat;
+            _txtActSummary7d.Text = summary7d;
+
+            if (snap.TotalSeconds > 0)
+            {
+                int acPct = (int)Math.Round(snap.AcSeconds * 100.0 / snap.TotalSeconds);
+                int batPct = 100 - acPct;
+                _txtActPowerRatio.Text = string.Format("{0}% AC / {1}% Bat", acPct, batPct);
+            }
+            else
+            {
+                _txtActPowerRatio.Text = "0% AC / 0% Bat";
+            }
+
+            while (_actCategoryBarsPanel.Children.Count > 1)
+                _actCategoryBarsPanel.Children.RemoveAt(1);
+
+            string[] cats = new string[]
+            {
+                ScreenTimeEngine.CatWork,
+                ScreenTimeEngine.CatMedia,
+                ScreenTimeEngine.CatGaming,
+                ScreenTimeEngine.CatIdle,
+                ScreenTimeEngine.CatOther
+            };
+            SolidColorBrush[] colors = new SolidColorBrush[]
+            {
+                ModernTheme.AccentBlue,
+                ModernTheme.AccentVolt,
+                ModernTheme.AccentAmber,
+                ModernTheme.TextMuted,
+                ModernTheme.AccentGreen
+            };
+
+            int totalSec = Math.Max(1, snap.TotalSeconds);
+            for (int i = 0; i < cats.Length; i++)
+            {
+                int sec = snap.CategorySeconds.ContainsKey(cats[i]) ? snap.CategorySeconds[cats[i]] : 0;
+                double ratio = Math.Min(1.0, (double)sec / totalSec);
+                var row = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
+                var lblRow = new Grid { Margin = new Thickness(0, 0, 0, 3) };
+                lblRow.Children.Add(new TextBlock { Text = cats[i], FontSize = 11.8, Foreground = ModernTheme.TextPrimary, HorizontalAlignment = HorizontalAlignment.Left });
+                var durTb = new TextBlock { Text = ScreenTimeEngine.FormatDuration(sec), FontSize = 11.8, FontWeight = FontWeights.SemiBold, Foreground = colors[i], HorizontalAlignment = HorizontalAlignment.Right };
+                ModernTheme.SetTabular(durTb);
+                lblRow.Children.Add(durTb);
+                row.Children.Add(lblRow);
+
+                var track = new Grid { Height = 6 };
+                track.Children.Add(new Border { Background = ModernTheme.BgInput, CornerRadius = new CornerRadius(3) });
+                var barGrid = new Grid();
+                barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.01, ratio), GridUnitType.Star) });
+                barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.01, 1.0 - ratio), GridUnitType.Star) });
+                var fill = new Border { Background = colors[i], CornerRadius = new CornerRadius(3) };
+                Grid.SetColumn(fill, 0);
+                barGrid.Children.Add(fill);
+                track.Children.Add(barGrid);
+                row.Children.Add(track);
+                _actCategoryBarsPanel.Children.Add(row);
+            }
+
+            while (_actTopAppsPanel.Children.Count > 1)
+                _actTopAppsPanel.Children.RemoveAt(1);
+
+            var topApps = _screenTime.GetTodayTopApps(6);
+            if (topApps.Count == 0)
+            {
+                _actTopAppsPanel.Children.Add(new TextBlock
+                {
+                    Text = "Belum ada aplikasi tercatat hari ini. Gunakan laptop beberapa detik dan tracker akan mencatat otomatis.",
+                    FontSize = 11.5,
+                    Foreground = ModernTheme.TextMuted,
+                    TextWrapping = TextWrapping.Wrap
+                });
+            }
+            else
+            {
+                foreach (var app in topApps)
+                {
+                    var item = new Border
+                    {
+                        Background = ModernTheme.BgInput,
+                        BorderBrush = ModernTheme.BorderSubtle,
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(6),
+                        Padding = new Thickness(10, 6, 10, 6),
+                        Margin = new Thickness(0, 0, 0, 6)
+                    };
+                    var g = new Grid();
+                    g.Children.Add(new TextBlock
+                    {
+                        Text = string.Format("{0}  •  {1}", app.ProcessName, app.Category),
+                        FontSize = 11.5,
+                        Foreground = ModernTheme.TextPrimary,
+                        HorizontalAlignment = HorizontalAlignment.Left,
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                    var dur = new TextBlock
+                    {
+                        Text = ScreenTimeEngine.FormatDuration(app.Seconds),
+                        FontSize = 11.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = ModernTheme.AccentVolt,
+                        HorizontalAlignment = HorizontalAlignment.Right,
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    ModernTheme.SetTabular(dur);
+                    g.Children.Add(dur);
+                    item.Child = g;
+                    _actTopAppsPanel.Children.Add(item);
+                }
+            }
+        }
+
         private Border CreateHealthCard(string title, string iconData, SolidColorBrush accent, TextBlock body, Thickness margin)
         {
             var card = new Border
@@ -2481,6 +2713,16 @@ namespace T480sTuner.UI
                 }
             }
             _prevIsOnAc = cpu.IsOnAc;
+
+            // Screen Time 5-second Privacy-First Sampler
+            if (_settings.ScreenTimeEnabled && (DateTime.Now - _lastScreenTimeSample).TotalSeconds >= 5.0)
+            {
+                int delta = (int)Math.Min(15, Math.Round((DateTime.Now - _lastScreenTimeSample).TotalSeconds));
+                _lastScreenTimeSample = DateTime.Now;
+                _screenTime.Sample(delta, cpu.IsOnAc);
+                if (_activePageIndex == 6)
+                    RefreshActivityUi();
+            }
 
             // Smart Battery Care Alert (20%-80% longevity reminder)
             if (_settings.BatteryCareAlertEnabled && cpu.BatteryPercent > 0 && cpu.BatteryPercent <= 100 &&

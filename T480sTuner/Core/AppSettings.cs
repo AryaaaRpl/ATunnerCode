@@ -43,6 +43,7 @@ namespace T480sTuner.Core
         public bool BatteryCareAlertEnabled { get; set; }
         public int BatteryCareStartPct { get; set; }
         public int BatteryCareStopPct { get; set; }
+        public bool ScreenTimeEnabled { get; set; }
         public Dictionary<string, PresetOverride> CustomPresets { get; set; }
         public bool MinimizeToTray { get; set; }
 
@@ -59,6 +60,7 @@ namespace T480sTuner.Core
             BatteryCareAlertEnabled = true;
             BatteryCareStartPct = 25;
             BatteryCareStopPct = 80;
+            ScreenTimeEnabled = true;
             SelectedMemoryAreas = (int)(
                 MemoryArea.WorkingSet |
                 MemoryArea.StandbyList |

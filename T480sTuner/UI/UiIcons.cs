@@ -97,5 +97,6 @@ namespace T480sTuner.UI
         public const string Spark = "M12,2 L14.5,9.5 L22,12 L14.5,14.5 L12,22 L9.5,14.5 L2,12 L9.5,9.5 Z";
         public const string Info = "M12,2 A10,10 0 1 1 11.99,2 Z M12,16 V12 M12,8 H12.01";
         public const string Shield = "M12,2 L20,5 V11 C20,16.5 16.5,20.5 12,22 C7.5,20.5 4,16.5 4,11 V5 Z M9,12 L11,14 L15,10";
+        public const string Activity = "M22,12 H18 L15,21 L9,3 L6,12 H2";
     }
 }
