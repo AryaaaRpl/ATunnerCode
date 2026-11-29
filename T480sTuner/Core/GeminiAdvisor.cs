@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
@@ -201,9 +202,9 @@ namespace T480sTuner.Core
                 result.RamAutoCleanThresholdPct = GetInt(parsed, "ram_auto_clean_threshold_pct", 75);
                 result.ReasoningId = GetString(parsed, "reasoning_id");
 
-                if (parsed.ContainsKey("safety_notes") && parsed["safety_notes"] is object[])
+                if (parsed.ContainsKey("safety_notes") && parsed["safety_notes"] is IList)
                 {
-                    foreach (object n in (object[])parsed["safety_notes"])
+                    foreach (object n in (IList)parsed["safety_notes"])
                     {
                         string s = Convert.ToString(n);
                         if (!string.IsNullOrEmpty(s))
@@ -237,20 +238,53 @@ namespace T480sTuner.Core
         private static string ExtractTextFromInteraction(Dictionary<string, object> root)
         {
             if (root == null) return "";
-            if (root.ContainsKey("outputs") && root["outputs"] is object[])
+            string found = "";
+
+            if (root.ContainsKey("outputs") && root["outputs"] is IList)
             {
-                object[] outs = (object[])root["outputs"];
-                for (int i = outs.Length - 1; i >= 0; i--)
+                IList outs = (IList)root["outputs"];
+                for (int i = outs.Count - 1; i >= 0; i--)
                 {
                     var item = outs[i] as Dictionary<string, object>;
-                    if (item != null && item.ContainsKey("text"))
+                    if (item == null) continue;
+                    if (item.ContainsKey("text") && item["text"] != null)
                     {
-                        string t = Convert.ToString(item["text"]);
-                        if (!string.IsNullOrEmpty(t)) return t.Trim();
+                        found = Convert.ToString(item["text"]);
+                        if (!string.IsNullOrEmpty(found)) break;
                     }
+                    if (item.ContainsKey("content") && item["content"] is Dictionary<string, object>)
+                    {
+                        var c = (Dictionary<string, object>)item["content"];
+                        if (c.ContainsKey("parts") && c["parts"] is IList)
+                        {
+                            foreach (object p in (IList)c["parts"])
+                            {
+                                var pd = p as Dictionary<string, object>;
+                                if (pd != null && pd.ContainsKey("text") && pd["text"] != null)
+                                {
+                                    found = Convert.ToString(pd["text"]);
+                                    if (!string.IsNullOrEmpty(found)) break;
+                                }
+                            }
+                        }
+                    }
+                    if (!string.IsNullOrEmpty(found)) break;
                 }
             }
-            return "";
+
+            if (string.IsNullOrEmpty(found) && root.ContainsKey("text") && root["text"] != null)
+                found = Convert.ToString(root["text"]);
+
+            if (string.IsNullOrEmpty(found)) return "";
+            found = found.Trim();
+            if (found.StartsWith("```"))
+            {
+                int firstNl = found.IndexOf('\n');
+                if (firstNl >= 0) found = found.Substring(firstNl + 1);
+                if (found.EndsWith("```")) found = found.Substring(0, found.Length - 3);
+                found = found.Trim();
+            }
+            return found;
         }
 
         public static T480sProfile ParseProfileEnum(string modeName)
