@@ -166,11 +166,18 @@ namespace T480sTuner.Core
 
                     if (!resp.IsSuccessStatusCode)
                     {
+                        var fallback = TryGenerateContentFallback(client, apiKey, prompt, hw);
+                        if (fallback.Success) return fallback;
                         result.ErrorMessage = string.Format("Gemini API HTTP {0}: {1}", (int)resp.StatusCode, Truncate(respBody, 180));
                         return result;
                     }
 
-                    return ParseAndClampResponse(respBody, hw);
+                    var parsed = ParseAndClampResponse(respBody, hw);
+                    if (parsed.Success) return parsed;
+
+                    var fb2 = TryGenerateContentFallback(client, apiKey, prompt, hw);
+                    if (fb2.Success) return fb2;
+                    return parsed;
                 }
             }
             catch (Exception ex)
@@ -190,7 +197,7 @@ namespace T480sTuner.Core
                 string jsonText = ExtractTextFromInteraction(root);
                 if (string.IsNullOrEmpty(jsonText))
                 {
-                    result.ErrorMessage = "Respons Gemini tidak berisi teks JSON yang valid.";
+                    result.ErrorMessage = "Respons Gemini tidak berisi teks JSON yang valid. Raw: " + Truncate(respBody, 160);
                     return result;
                 }
 
@@ -235,46 +242,52 @@ namespace T480sTuner.Core
             rec.RamAutoCleanThresholdPct = ClampInt(rec.RamAutoCleanThresholdPct, 60, 90);
         }
 
+        private static AiPresetRecommendation TryGenerateContentFallback(HttpClient client, string apiKey, string prompt, HardwareProfile hw)
+        {
+            var res = new AiPresetRecommendation();
+            try
+            {
+                string url = "https://generativelanguage.googleapis.com/v1beta/models/" + DefaultModel + ":generateContent";
+                var payload = new Dictionary<string, object>
+                {
+                    {
+                        "contents", new object[]
+                        {
+                            new Dictionary<string, object>
+                            {
+                                { "parts", new object[] { new Dictionary<string, object> { { "text", prompt } } } }
+                            }
+                        }
+                    },
+                    {
+                        "generationConfig", new Dictionary<string, object>
+                        {
+                            { "responseMimeType", "application/json" }
+                        }
+                    }
+                };
+                var ser = new JavaScriptSerializer();
+                var content = new StringContent(ser.Serialize(payload), Encoding.UTF8, "application/json");
+                HttpResponseMessage resp = client.PostAsync(url, content).Result;
+                string body = resp.Content.ReadAsStringAsync().Result;
+                if (!resp.IsSuccessStatusCode)
+                {
+                    res.ErrorMessage = string.Format("Fallback HTTP {0}: {1}", (int)resp.StatusCode, Truncate(body, 160));
+                    return res;
+                }
+                return ParseAndClampResponse(body, hw);
+            }
+            catch (Exception ex)
+            {
+                res.ErrorMessage = ex.Message;
+                return res;
+            }
+        }
+
         private static string ExtractTextFromInteraction(Dictionary<string, object> root)
         {
             if (root == null) return "";
-            string found = "";
-
-            if (root.ContainsKey("outputs") && root["outputs"] is IList)
-            {
-                IList outs = (IList)root["outputs"];
-                for (int i = outs.Count - 1; i >= 0; i--)
-                {
-                    var item = outs[i] as Dictionary<string, object>;
-                    if (item == null) continue;
-                    if (item.ContainsKey("text") && item["text"] != null)
-                    {
-                        found = Convert.ToString(item["text"]);
-                        if (!string.IsNullOrEmpty(found)) break;
-                    }
-                    if (item.ContainsKey("content") && item["content"] is Dictionary<string, object>)
-                    {
-                        var c = (Dictionary<string, object>)item["content"];
-                        if (c.ContainsKey("parts") && c["parts"] is IList)
-                        {
-                            foreach (object p in (IList)c["parts"])
-                            {
-                                var pd = p as Dictionary<string, object>;
-                                if (pd != null && pd.ContainsKey("text") && pd["text"] != null)
-                                {
-                                    found = Convert.ToString(pd["text"]);
-                                    if (!string.IsNullOrEmpty(found)) break;
-                                }
-                            }
-                        }
-                    }
-                    if (!string.IsNullOrEmpty(found)) break;
-                }
-            }
-
-            if (string.IsNullOrEmpty(found) && root.ContainsKey("text") && root["text"] != null)
-                found = Convert.ToString(root["text"]);
-
+            string found = FindJsonTextRecursive(root);
             if (string.IsNullOrEmpty(found)) return "";
             found = found.Trim();
             if (found.StartsWith("```"))
@@ -285,6 +298,44 @@ namespace T480sTuner.Core
                 found = found.Trim();
             }
             return found;
+        }
+
+        private static string FindJsonTextRecursive(object node)
+        {
+            if (node == null) return "";
+            if (node is string)
+            {
+                string s = ((string)node).Trim();
+                if (s.IndexOf("recommended_mode", StringComparison.OrdinalIgnoreCase) >= 0 && s.IndexOf("{") >= 0)
+                    return s;
+                return "";
+            }
+            var dict = node as Dictionary<string, object>;
+            if (dict != null)
+            {
+                if (dict.ContainsKey("text") && dict["text"] is string)
+                {
+                    string t = ((string)dict["text"]).Trim();
+                    if (t.IndexOf("recommended_mode", StringComparison.OrdinalIgnoreCase) >= 0)
+                        return t;
+                }
+                foreach (var kv in dict)
+                {
+                    string sub = FindJsonTextRecursive(kv.Value);
+                    if (!string.IsNullOrEmpty(sub)) return sub;
+                }
+                return "";
+            }
+            var list = node as IList;
+            if (list != null)
+            {
+                for (int i = list.Count - 1; i >= 0; i--)
+                {
+                    string sub = FindJsonTextRecursive(list[i]);
+                    if (!string.IsNullOrEmpty(sub)) return sub;
+                }
+            }
+            return "";
         }
 
         public static T480sProfile ParseProfileEnum(string modeName)
