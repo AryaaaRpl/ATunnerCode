@@ -10,7 +10,7 @@ if "%~1" NEQ "" set OUT=%~1
 %CSC% /nologo /target:winexe /platform:x64 /optimize+ /win32icon:app.ico /win32manifest:app.manifest /out:%OUT% ^
   /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.ServiceProcess.dll /r:System.Web.Extensions.dll /r:System.Management.dll /r:System.IO.Compression.FileSystem.dll ^
   /r:System.Xaml.dll /r:%WPF%\WindowsBase.dll /r:%WPF%\PresentationCore.dll /r:%WPF%\PresentationFramework.dll ^
-  Program.cs Core\NativeMethods.cs Core\MemoryEngine.cs Core\CpuMonitor.cs Core\HardwareProfiler.cs Core\HardwareHealthEngine.cs Core\PowerTuner.cs Core\ThrottleStopHelper.cs Core\SystemTweaks.cs Core\AppSettings.cs UI\UiIcons.cs UI\ModernTheme.cs UI\ToastWindow.cs UI\MainWindow.cs
+  Program.cs Core\NativeMethods.cs Core\MemoryEngine.cs Core\CpuMonitor.cs Core\HardwareProfiler.cs Core\HardwareHealthEngine.cs Core\PowerTuner.cs Core\ThrottleStopHelper.cs Core\SystemTweaks.cs Core\AppSettings.cs UI\UiIcons.cs UI\ModernTheme.cs UI\ToastWindow.cs UI\PresetEditorWindow.cs UI\MainWindow.cs
 if %ERRORLEVEL% NEQ 0 (
     echo Build failed!
     exit /b %ERRORLEVEL%

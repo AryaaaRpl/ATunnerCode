@@ -115,6 +115,31 @@ namespace T480sTuner.Core
             }
         }
 
+        public static bool GetEffectivePresetSpecs(
+            HardwareProfile hw, T480sProfile profile, AppSettings settings,
+            out int pl1Watts, out int pl2Watts, out int sstMin, out int sstMax, out int tsEpp255, out int winEpp100)
+        {
+            int ceiling = settings != null ? settings.ThermalCeilingWatts : 0;
+            GetAdaptivePresetSpecs(hw, profile, ceiling, out pl1Watts, out pl2Watts, out sstMin, out sstMax, out tsEpp255);
+            winEpp100 = (int)Math.Round(tsEpp255 / 255.0 * 100.0);
+
+            if (settings != null && settings.CustomPresets != null)
+            {
+                PresetOverride ov;
+                if (settings.CustomPresets.TryGetValue(profile.ToString(), out ov) && ov != null)
+                {
+                    pl1Watts = Math.Max(10, Math.Min(120, ov.Pl1Watts));
+                    pl2Watts = Math.Max(pl1Watts, Math.Min(160, ov.Pl2Watts));
+                    sstMin = Math.Max(1, Math.Min(60, ov.SstMin));
+                    sstMax = Math.Max(sstMin, Math.Min(60, ov.SstMax));
+                    tsEpp255 = Math.Max(0, Math.Min(255, ov.TsEpp));
+                    winEpp100 = Math.Max(0, Math.Min(100, ov.WinEpp));
+                    return true;
+                }
+            }
+            return false;
+        }
+
         public static string GetActiveSchemeName()
         {
             string output = RunPowerCfg("/getactivescheme");
@@ -204,54 +229,53 @@ namespace T480sTuner.Core
             return string.Format("{0} {1} | {2}", model.Trim(), bios.Trim(), cpu.Trim());
         }
 
-        public List<string> ApplyProfile(T480sProfile profile)
+        public List<string> ApplyProfile(T480sProfile profile, PresetOverride customOverride = null)
         {
             var log = new List<string>();
             switch (profile)
             {
                 case T480sProfile.BatteryEco:
-                    // Quiet Spot: Efficient Turbo allows 25W short burst without stutter while EPP 66% (TS 168) keeps fan quiet
                     SetAcDc(SubProcessor, PerfBoostMode, 3, 3);
-                    SetAcDc(SubProcessor, PerfEpp, 66, 75);
+                    SetAcDc(SubProcessor, PerfEpp, customOverride != null ? customOverride.WinEpp : 66, 75);
                     SetAcDc(SubProcessor, ProcMin, 5, 5);
                     SetAcDc(SubProcessor, ProcMax, 100, 95);
                     SetAcDc(SubProcessor, SysCoolPol, 0, 0);
                     SetAcDc(SubIntelGfx, GpuPowerPlan, 0, 0);
                     SetAcDc(SubPciExpress, PcieAspm, 2, 2);
-                    log.Add("Mode [Hemat Baterai / Quiet Spot] aktif: Turbo Efficient, WinEPP 66 (TS EPP 168), PL1 15W / PL2 25W, UHD 620 Eco.");
+                    log.Add("Mode [Hemat Baterai / Quiet Spot] aktif.");
                     break;
 
                 case T480sProfile.BalancedDaily:
                     SetAcDc(SubProcessor, PerfBoostMode, 3, 3);
-                    SetAcDc(SubProcessor, PerfEpp, 35, 55);
+                    SetAcDc(SubProcessor, PerfEpp, customOverride != null ? customOverride.WinEpp : 35, 55);
                     SetAcDc(SubProcessor, ProcMin, 5, 5);
                     SetAcDc(SubProcessor, ProcMax, 100, 99);
                     SetAcDc(SubProcessor, SysCoolPol, 1, 0);
                     SetAcDc(SubIntelGfx, GpuPowerPlan, 1, 1);
                     SetAcDc(SubPciExpress, PcieAspm, 1, 2);
-                    log.Add("Mode [Harian Seimbang] aktif: Turbo Efficient, WinEPP 35 (TS EPP 90), PL1 25W / PL2 44W, UHD 620 Balanced.");
+                    log.Add("Mode [Harian Seimbang] aktif.");
                     break;
 
                 case T480sProfile.PerformanceGaming:
                     SetAcDc(SubProcessor, PerfBoostMode, 2, 1);
-                    SetAcDc(SubProcessor, PerfEpp, 0, 20);
+                    SetAcDc(SubProcessor, PerfEpp, customOverride != null ? customOverride.WinEpp : 0, 20);
                     SetAcDc(SubProcessor, ProcMin, 10, 5);
                     SetAcDc(SubProcessor, ProcMax, 100, 100);
                     SetAcDc(SubProcessor, SysCoolPol, 1, 1);
                     SetAcDc(SubIntelGfx, GpuPowerPlan, 2, 1);
                     SetAcDc(SubPciExpress, PcieAspm, 0, 1);
-                    log.Add("Mode [Performa / Gaming] aktif: Turbo Aggressive, WinEPP 0 (TS EPP 0), PL1 35W / PL2 44W, UHD 620 Max Perf.");
+                    log.Add("Mode [Performa / Gaming] aktif.");
                     break;
 
                 case T480sProfile.OverclockSustained:
                     SetAcDc(SubProcessor, PerfBoostMode, 2, 2);
-                    SetAcDc(SubProcessor, PerfEpp, 0, 0);
+                    SetAcDc(SubProcessor, PerfEpp, customOverride != null ? customOverride.WinEpp : 0, 0);
                     SetAcDc(SubProcessor, ProcMin, 100, 50);
                     SetAcDc(SubProcessor, ProcMax, 100, 100);
                     SetAcDc(SubProcessor, SysCoolPol, 1, 1);
                     SetAcDc(SubIntelGfx, GpuPowerPlan, 2, 2);
                     SetAcDc(SubPciExpress, PcieAspm, 0, 0);
-                    log.Add("Mode [Overclock Sustained] aktif: Min/Max CPU 100% (AC), Turbo Aggressive, EPP 0, PL1 44W / PL2 51W, ASPM Off.");
+                    log.Add("Mode [Overclock Sustained] aktif.");
                     break;
             }
 

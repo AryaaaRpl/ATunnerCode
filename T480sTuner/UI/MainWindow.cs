@@ -35,6 +35,7 @@ namespace T480sTuner.UI
         private bool _isExiting;
         private bool _isBusy;
         private bool _isSyncingPower;
+        private bool? _prevIsOnAc = null;
 
         // Live CPU Chart History & Before/After Comparison
         private const int MaxCpuSamples = 36;
@@ -86,6 +87,9 @@ namespace T480sTuner.UI
         // Mode Cards UI
         private readonly Dictionary<T480sProfile, Border> _modeCards = new Dictionary<T480sProfile, Border>();
         private readonly Dictionary<T480sProfile, TextBlock> _modeMeasuredLabels = new Dictionary<T480sProfile, TextBlock>();
+        private readonly Dictionary<T480sProfile, TextBlock> _modeTagLabels = new Dictionary<T480sProfile, TextBlock>();
+        private readonly Dictionary<T480sProfile, Button> _modeApplyButtons = new Dictionary<T480sProfile, Button>();
+        private CheckBox _chkAutoSwitchBattery;
 
         // RAM & Notification Controls
         private CheckBox _chkWorkingSet;
@@ -794,16 +798,16 @@ namespace T480sTuner.UI
                 Margin = new Thickness(0, 0, 0, 10)
             });
 
-            int e1, e2, b1, b2, p1, p2, o1, o2, dummyMin, dummyMax, dummyEpp;
-            PowerTuner.GetAdaptivePresetSpecs(_hardware, T480sProfile.BatteryEco, _settings.ThermalCeilingWatts, out e1, out e2, out dummyMin, out dummyMax, out dummyEpp);
-            PowerTuner.GetAdaptivePresetSpecs(_hardware, T480sProfile.BalancedDaily, _settings.ThermalCeilingWatts, out b1, out b2, out dummyMin, out dummyMax, out dummyEpp);
-            PowerTuner.GetAdaptivePresetSpecs(_hardware, T480sProfile.PerformanceGaming, _settings.ThermalCeilingWatts, out p1, out p2, out dummyMin, out dummyMax, out dummyEpp);
-            PowerTuner.GetAdaptivePresetSpecs(_hardware, T480sProfile.OverclockSustained, _settings.ThermalCeilingWatts, out o1, out o2, out dummyMin, out dummyMax, out dummyEpp);
+            int e1, e2, b1, b2, p1, p2, o1, o2, dummyMin, dummyMax, dummyEpp, dummyWin;
+            bool eCust = PowerTuner.GetEffectivePresetSpecs(_hardware, T480sProfile.BatteryEco, _settings, out e1, out e2, out dummyMin, out dummyMax, out dummyEpp, out dummyWin);
+            bool bCust = PowerTuner.GetEffectivePresetSpecs(_hardware, T480sProfile.BalancedDaily, _settings, out b1, out b2, out dummyMin, out dummyMax, out dummyEpp, out dummyWin);
+            bool pCust = PowerTuner.GetEffectivePresetSpecs(_hardware, T480sProfile.PerformanceGaming, _settings, out p1, out p2, out dummyMin, out dummyMax, out dummyEpp, out dummyWin);
+            bool oCust = PowerTuner.GetEffectivePresetSpecs(_hardware, T480sProfile.OverclockSustained, _settings, out o1, out o2, out dummyMin, out dummyMax, out dummyEpp, out dummyWin);
 
-            var modeGrid = new UniformGrid { Columns = 2, Margin = new Thickness(0, 0, 0, 16) };
+            var modeGrid = new UniformGrid { Columns = 2, Margin = new Thickness(0, 0, 0, 14) };
             modeGrid.Children.Add(CreateModeCard(
                 T480sProfile.BatteryEco,
-                UiIcons.Battery, string.Format("Quiet Spot {0}W/{1}W", e1, e2), ModernTheme.AccentGreen,
+                UiIcons.Battery, string.Format("{0}{1}W/{2}W", eCust ? "Custom " : "Quiet ", e1, e2), ModernTheme.AccentGreen,
                 "Hemat Baterai (Quiet)",
                 string.Format("WinEPP 66 + TS EPP 168, PL1 {0}W / PL2 {1}W. Adem, kipas senyap, tetap responsif untuk multitasking.", e1, e2),
                 string.Format("Terapkan Hemat ({0}W/{1}W)", e1, e2),
@@ -812,7 +816,7 @@ namespace T480sTuner.UI
 
             modeGrid.Children.Add(CreateModeCard(
                 T480sProfile.BalancedDaily,
-                UiIcons.Balance, string.Format("Sweet Spot {0}W/{1}W", b1, b2), ModernTheme.AccentBlue,
+                UiIcons.Balance, string.Format("{0}{1}W/{2}W", bCust ? "Custom " : "Sweet ", b1, b2), ModernTheme.AccentBlue,
                 "Harian Seimbang",
                 string.Format("WinEPP 35 + TS EPP 90, PL1 {0}W / PL2 {1}W. Kerja kantoran, browsing, & coding mulus.", b1, b2),
                 string.Format("Terapkan Seimbang ({0}W/{1}W)", b1, b2),
@@ -821,7 +825,7 @@ namespace T480sTuner.UI
 
             modeGrid.Children.Add(CreateModeCard(
                 T480sProfile.PerformanceGaming,
-                UiIcons.Spark, string.Format("Turbo {0}W/{1}W", p1, p2), ModernTheme.AccentAmber,
+                UiIcons.Spark, string.Format("{0}{1}W/{2}W", pCust ? "Custom " : "Turbo ", p1, p2), ModernTheme.AccentAmber,
                 "Performa / Gaming",
                 string.Format("EPP 0, PL1 {0}W / PL2 {1}W, iGPU Max Perf & Active Cooling. Optimal untuk edit & gaming.", p1, p2),
                 string.Format("Terapkan Performa ({0}W/{1}W)", p1, p2),
@@ -830,7 +834,7 @@ namespace T480sTuner.UI
 
             modeGrid.Children.Add(CreateModeCard(
                 T480sProfile.OverclockSustained,
-                UiIcons.Bolt, string.Format("Sustained {0}W/{1}W", o1, o2), ModernTheme.AccentRed,
+                UiIcons.Bolt, string.Format("{0}{1}W/{2}W", oCust ? "Custom " : "OC ", o1, o2), ModernTheme.AccentRed,
                 "Overclock Performa (Cooler Optimal)",
                 string.Format("Min/Max CPU 100%, EPP 0, ASPM Off + ThrottleStop PL1 {0}W / PL2 {1}W.", o1, o2),
                 string.Format("Aktifkan Overclock ({0}W/{1}W)", o1, o2),
@@ -838,6 +842,30 @@ namespace T480sTuner.UI
                 new Thickness(8, 0, 0, 0)));
 
             stack.Children.Add(modeGrid);
+
+            // AC/DC Battery Protection Bar
+            var battCareCard = new Border
+            {
+                Background = ModernTheme.BgCard,
+                BorderBrush = ModernTheme.BorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(18, 12, 18, 12),
+                Margin = new Thickness(0, 0, 0, 12)
+            };
+            var bcStack = (StackPanel)(battCareCard.Child = new StackPanel());
+            _chkAutoSwitchBattery = CreateToggleRow(bcStack,
+                "Otomatis Hemat Baterai Saat Charger Dicabut (AC <-> DC)",
+                "Menjaga keawetan baterai: otomatis beralih ke Hemat Baterai ketika charger dicabut, dan kembali ke mode kerja saat charger dicolok lagi.",
+                true);
+            _chkAutoSwitchBattery.IsChecked = _settings.AutoSwitchOnBattery;
+            _chkAutoSwitchBattery.Click += delegate
+            {
+                _settings.AutoSwitchOnBattery = _chkAutoSwitchBattery.IsChecked == true;
+                _settings.Save();
+                Log("Auto-Switch AC/DC saat cabut charger: " + (_settings.AutoSwitchOnBattery ? "Aktif" : "Nonaktif"));
+            };
+            stack.Children.Add(battCareCard);
 
             var quickCard = new Border
             {
@@ -1103,23 +1131,43 @@ namespace T480sTuner.UI
 
             var topRow = new Grid { Margin = new Thickness(0, 0, 0, 8) };
             topRow.Children.Add(UiIcons.CreateIcon(iconData, accent, 18));
+
+            var rightBadges = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            var editPill = new Border
+            {
+                Background = ModernTheme.BgCardElevated,
+                BorderBrush = ModernTheme.BorderHover,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(8, 2.5, 8, 2.5),
+                Margin = new Thickness(0, 0, 6, 0),
+                Cursor = System.Windows.Input.Cursors.Hand
+            };
+            editPill.Child = new TextBlock { Text = "Edit", FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.TextSecondary };
+            editPill.MouseLeftButtonUp += delegate { OpenPresetEditor(profile, title); };
+
             var pill = new Border
             {
                 Background = ModernTheme.BgInput,
                 BorderBrush = ModernTheme.BorderSubtle,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(8, 2.5, 8, 2.5),
-                HorizontalAlignment = HorizontalAlignment.Right
+                Padding = new Thickness(8, 2.5, 8, 2.5)
             };
-            pill.Child = new TextBlock { Text = tagText, FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = accent };
-            topRow.Children.Add(pill);
+            var tagBlock = new TextBlock { Text = tagText, FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = accent };
+            _modeTagLabels[profile] = tagBlock;
+            pill.Child = tagBlock;
+
+            rightBadges.Children.Add(editPill);
+            rightBadges.Children.Add(pill);
+            topRow.Children.Add(rightBadges);
             DockPanel.SetDock(topRow, Dock.Top);
             dock.Children.Add(topRow);
 
             var btn = CreateButton(btnText, accent, accent);
             btn.Margin = new Thickness(0, 10, 0, 0);
             btn.Click += delegate { ApplyPowerProfileAsync(profile); };
+            _modeApplyButtons[profile] = btn;
             DockPanel.SetDock(btn, Dock.Bottom);
             dock.Children.Add(btn);
 
@@ -2245,6 +2293,37 @@ namespace T480sTuner.UI
             _latestCpuLoad = cpu.LoadPercent;
             _healthEngine.RecordCpuSample(cpu.IsOnAc, _activeProfile, cpu.LoadPercent, cpu.CurrentGhz);
 
+            // AC <-> DC Auto-Switch for Battery Longevity
+            if (_prevIsOnAc.HasValue && _prevIsOnAc.Value != cpu.IsOnAc && _chkAutoSwitchBattery != null && _chkAutoSwitchBattery.IsChecked == true && !_isBusy)
+            {
+                if (!cpu.IsOnAc)
+                {
+                    if (_activeProfile.HasValue && _activeProfile.Value != T480sProfile.BatteryEco)
+                    {
+                        _settings.LastAcProfile = _activeProfile.Value.ToString();
+                        _settings.Save();
+                    }
+                    Log("Charger dicabut -> otomatis beralih ke Hemat Baterai untuk menjaga keawetan sel baterai.");
+                    ApplyPowerProfileAsync(T480sProfile.BatteryEco);
+                    if (_chkUseToast.IsChecked == true)
+                        new ToastWindow("ATunnerCode • Charger Dicabut", "Otomatis beralih ke Hemat Baterai", "Menjaga suhu & umur sel baterai.", ModernTheme.AccentGreen, delegate { ShowFromTray(); }).Show();
+                }
+                else
+                {
+                    T480sProfile acProf = T480sProfile.BalancedDaily;
+                    try { acProf = (T480sProfile)Enum.Parse(typeof(T480sProfile), _settings.LastAcProfile ?? "BalancedDaily", true); }
+                    catch { }
+                    if (acProf != T480sProfile.BatteryEco)
+                    {
+                        Log("Charger terhubung -> kembali ke mode AC: " + acProf);
+                        ApplyPowerProfileAsync(acProf);
+                        if (_chkUseToast.IsChecked == true)
+                            new ToastWindow("ATunnerCode • Charger Terhubung", "Kembali ke mode " + acProf, "Daya AC aktif.", ModernTheme.AccentBlue, delegate { ShowFromTray(); }).Show();
+                    }
+                }
+            }
+            _prevIsOnAc = cpu.IsOnAc;
+
             _cpuGhzHistory.Add(cpu.CurrentGhz);
             _cpuLoadHistory.Add(cpu.LoadPercent);
             if (_cpuGhzHistory.Count > MaxCpuSamples) _cpuGhzHistory.RemoveAt(0);
@@ -2504,14 +2583,51 @@ namespace T480sTuner.UI
             });
         }
 
+        private void OpenPresetEditor(T480sProfile profile, string title)
+        {
+            int pl1, pl2, sstMin, sstMax, tsEpp, winEpp;
+            PowerTuner.GetEffectivePresetSpecs(_hardware, profile, _settings, out pl1, out pl2, out sstMin, out sstMax, out tsEpp, out winEpp);
+
+            var dlg = new PresetEditorWindow(title, pl1, pl2, sstMin, sstMax, tsEpp, winEpp) { Owner = this };
+            if (dlg.ShowDialog() == true)
+            {
+                if (dlg.ResetRequested)
+                {
+                    _settings.CustomPresets.Remove(profile.ToString());
+                    Log(string.Format("Preset [{0}] dikembalikan ke default chipset.", title));
+                }
+                else if (dlg.ResultOverride != null)
+                {
+                    _settings.CustomPresets[profile.ToString()] = dlg.ResultOverride;
+                    Log(string.Format("Preset [{0}] disimpan: PL1={1}W, PL2={2}W, SST={3}-{4}x, TS_EPP={5}, WinEPP={6}%.",
+                        title, dlg.ResultOverride.Pl1Watts, dlg.ResultOverride.Pl2Watts,
+                        dlg.ResultOverride.SstMin, dlg.ResultOverride.SstMax,
+                        dlg.ResultOverride.TsEpp, dlg.ResultOverride.WinEpp));
+                }
+                _settings.Save();
+
+                int n1, n2, nMin, nMax, nTs, nWin;
+                bool isCust = PowerTuner.GetEffectivePresetSpecs(_hardware, profile, _settings, out n1, out n2, out nMin, out nMax, out nTs, out nWin);
+                if (_modeTagLabels.ContainsKey(profile))
+                    _modeTagLabels[profile].Text = string.Format("{0}{1}W/{2}W", isCust ? "Custom " : "", n1, n2);
+                if (_modeApplyButtons.ContainsKey(profile))
+                    _modeApplyButtons[profile].Content = string.Format("Terapkan ({0}W/{1}W)", n1, n2);
+            }
+        }
+
         private void ApplyPowerProfileAsync(T480sProfile profile)
         {
             _beforeCompareText = string.Format("{0} ({1:0.00} GHz)", _currentModeName, _latestCpuGhz);
 
-            int pl1, pl2, sstMin, sstMax, tsEpp;
-            PowerTuner.GetAdaptivePresetSpecs(_hardware, profile, _settings.ThermalCeilingWatts, out pl1, out pl2, out sstMin, out sstMax, out tsEpp);
+            int pl1, pl2, sstMin, sstMax, tsEpp, winEpp;
+            PowerTuner.GetEffectivePresetSpecs(_hardware, profile, _settings, out pl1, out pl2, out sstMin, out sstMax, out tsEpp, out winEpp);
+            PresetOverride ov = null;
+            if (_settings.CustomPresets != null)
+                _settings.CustomPresets.TryGetValue(profile.ToString(), out ov);
 
             _settings.LastProfile = profile.ToString();
+            if (profile != T480sProfile.BatteryEco)
+                _settings.LastAcProfile = profile.ToString();
             _settings.LastPl1Watts = pl1;
             _settings.LastPl2Watts = pl2;
             _settings.LastSstMin = sstMin;
@@ -2528,7 +2644,7 @@ namespace T480sTuner.UI
                 report(25, "Mengatur Turbo Boost & SpeedShift EPP Windows...");
                 Thread.Sleep(140);
                 report(55, "Mengatur Intel UHD 620, PCIe ASPM & Cooling Policy...");
-                var logs = _powerTuner.ApplyProfile(profile);
+                var logs = _powerTuner.ApplyProfile(profile, ov);
 
                 if (_throttleStop.IsAvailable)
                 {

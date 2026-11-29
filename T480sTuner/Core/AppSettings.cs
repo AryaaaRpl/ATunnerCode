@@ -1,9 +1,20 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Web.Script.Serialization;
 
 namespace T480sTuner.Core
 {
+    public class PresetOverride
+    {
+        public int Pl1Watts { get; set; }
+        public int Pl2Watts { get; set; }
+        public int SstMin { get; set; }
+        public int SstMax { get; set; }
+        public int TsEpp { get; set; }
+        public int WinEpp { get; set; }
+    }
+
     public class AppSettings
     {
         public bool AutoCleanEnabled { get; set; }
@@ -19,6 +30,8 @@ namespace T480sTuner.Core
         public string ThrottleStopPath { get; set; }
         public bool AutoApplyThrottleStopOnStartup { get; set; }
         public string LastProfile { get; set; }
+        public string LastAcProfile { get; set; }
+        public bool AutoSwitchOnBattery { get; set; }
         public int LastPl1Watts { get; set; }
         public int LastPl2Watts { get; set; }
         public int LastSstMin { get; set; }
@@ -27,6 +40,7 @@ namespace T480sTuner.Core
         public bool LastSyncMmio { get; set; }
         public bool LastClampPl { get; set; }
         public int ThermalCeilingWatts { get; set; }
+        public Dictionary<string, PresetOverride> CustomPresets { get; set; }
         public bool MinimizeToTray { get; set; }
 
         public AppSettings()
@@ -49,6 +63,8 @@ namespace T480sTuner.Core
             ThrottleStopPath = "";
             AutoApplyThrottleStopOnStartup = true;
             LastProfile = "BalancedDaily";
+            LastAcProfile = "BalancedDaily";
+            AutoSwitchOnBattery = true;
             LastPl1Watts = 25;
             LastPl2Watts = 44;
             LastSstMin = 1;
@@ -57,6 +73,7 @@ namespace T480sTuner.Core
             LastSyncMmio = true;
             LastClampPl = false;
             ThermalCeilingWatts = 0;
+            CustomPresets = new Dictionary<string, PresetOverride>(StringComparer.OrdinalIgnoreCase);
             MinimizeToTray = true;
         }
 
@@ -79,7 +96,12 @@ namespace T480sTuner.Core
                     string json = File.ReadAllText(pathToRead);
                     var ser = new JavaScriptSerializer();
                     var loaded = ser.Deserialize<AppSettings>(json);
-                    if (loaded != null) return loaded;
+                    if (loaded != null)
+                    {
+                        if (loaded.CustomPresets == null)
+                            loaded.CustomPresets = new Dictionary<string, PresetOverride>(StringComparer.OrdinalIgnoreCase);
+                        return loaded;
+                    }
                 }
             }
             catch { }
