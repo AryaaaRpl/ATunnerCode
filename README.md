@@ -1,25 +1,56 @@
-# ATunnerCode
+<p align="center">
+  <img src="assets/atunnercode-icon.png" alt="ATunnerCode Icon" width="96" />
+</p>
 
-**ATunnerCode** adalah utilitas tuning performa, daya, dan optimasi RAM untuk laptop Windows — saat ini difokuskan dan terkalibrasi penuh untuk **Lenovo ThinkPad T480s (Intel Core i7-8650U + Intel UHD Graphics 620)** dengan visi berkembang menjadi **Universal Open-Source Laptop Tuner + AI Advisor** (lihat [ROADMAP.md](ROADMAP.md)).
+<h1 align="center">ATunnerCode</h1>
+
+<p align="center">
+  <strong>Windows Hardware & RAM Performance Engineering Utility</strong><br/>
+  Ringan • Transparan • Tanpa Bloatware • Tanpa Driver Kernel Ring-0 Tersembunyi
+</p>
 
 ---
 
-## Fitur Saat Ini
+**ATunnerCode** adalah utilitas tuning performa, daya, pembersih RAM native, dan audit kesehatan perangkat keras untuk laptop Windows — terkalibrasi penuh untuk **Lenovo ThinkPad T480s (Intel Core i7-8650U + UHD 620)** serta mendukung **berbagai kelas prosesor Intel U/P/H & AMD** melalui mesin **3-Layer Adaptive TDP/EPP**.
 
-- **Native RAM & Cache Optimizer (Terintegrasi dari Mesin WinMemoryCleaner)**
-  - Membersihkan 7 area memori Windows (*Working Set*, *Standby List*, *Standby List Low Priority*, *Modified Page List*, *Combined Page List*, *System File Cache*, *Modified File Cache*, dan *Registry Cache*).
-  - **Auto-Clean Background** berdasarkan interval waktu (menit) dan ambang batas pemakaian RAM (%).
-  - **Sistem Notifikasi Background**: Popup Toast modern di pojok kanan bawah serta notifikasi System Tray Balloon yang dapat dikustomisasi (Auto-Clean, Manual, dan tombol Tes Notifikasi).
-- **Tuning CPU i7-8650U & Intel UHD Graphics 620**
-  - 4 Profil Cepat 1-Klik: **Hemat Baterai**, **Harian Seimbang**, **Performa / Gaming**, dan **Overclock Performa (Cooler Optimal)**.
-  - Fine-tuning Turbo Boost Mode, SpeedShift EPP (`0–100`), Min/Max CPU State (%), UHD 620 Power Plan, Cooling Policy, serta toggle **Intel DPST** (menstabilkan kecerahan & kontras layar).
-- **Integrasi ThrottleStop 9.6 (Format MSR `0x610` & SpeedShift)**
-  - Mengatur **Long Power PL1**, **Short Power PL2**, **Sync MMIO**, **SpeedShift Min/Max Multiplier (`1–42x`)**, dan **EPP** langsung ke `ThrottleStop.ini` sambil mempertahankan konfigurasi lain.
-  - Preset *Cool 15W/25W*, *Sweet Spot 25W/44W*, *Performa 35W/44W*, dan *Overclock Cooler 44W/51W*.
-- **Optimasi Sistem & Latensi Jaringan**
-  - Toggle *Telemetry (`DiagTrack`)*, *SysMain (Superfetch)*, *Windows Power Throttling*, *TCP Nagle (`TCPNoDelay` & `TcpAckFrequency`)*, dan *Windows Game Mode* — lengkap dengan tombol **Restore Defaults**.
-- **Deteksi Hardware Otomatis (`HardwareProfiler`)**
-  - Mendeteksi model perangkat, BIOS, CPU, core/thread, GPU, kapasitas & kecepatan RAM (MHz) secara otomatis.
+Untuk rancangan jangka panjang menuju *Universal Open-Source Laptop Tuner + AI Advisor*, lihat [ROADMAP.md](ROADMAP.md).
+
+---
+
+## Status Pengembangan (Pilar F)
+
+| Fase | Status | Cakupan Utama |
+|---|---|---|
+| **Fase 1** | **Selesai** | Tuning ThinkPad T480s, engine native `WinMemoryCleaner`, integrasi ThrottleStop 9.6, Notifikasi Background, & Audit Transparansi |
+| **Fase 2** | **Selesai** | **3-Layer Adaptive TDP/EPP Engine** (Intel U/P/H & AMD), **Preset Editor**, **Kalibrasi Pendingin 15 Detik**, **Battery Charge Threshold (ThinkPad `PWRMGRV` / OEM Smart Care)**, **Pitwall Telemetry UI**, & **Video Showcase (Remotion)** |
+| **Fase 3** | Berikutnya | Privacy-First Screen Time & Activity Context Tracker (*Activity & Insights*) |
+| **Fase 4** | Rencana | Integrasi Gemini Interactions API (BYOK), In-App GitHub Release Notifier, CI, & Rilis Publik MIT |
+
+---
+
+## Fitur Utama (Hingga Fase 2)
+
+- **Pitwall Telemetry UI (Acid Volt Dark)**
+  - **68px Icon Rail** yang lega, font modern `Segoe UI Variable Text`, dan *tabular numerals* agar angka metrik tidak goyang.
+  - **Grafik CPU ala Windows Task Manager:** Grid 2D penuh (*% Utilization* 0–100% + trace *Clock GHz*), sumbu `60 seconds`, serta perbandingan performa *Sebelum → Sesudah* saat berpindah preset.
+- **3-Layer Adaptive TDP/EPP & Editable Presets**
+  - Deteksi otomatis profil hardware (`HardwareProfiler`): model laptop, CPU, core/thread, GPU, kecepatan RAM (MHz), `BaselineTdpWatts`, dan `MaxTurboGhz`.
+  - 4 Mode Performa: **Hemat Baterai (Quiet)**, **Harian Seimbang (Sweet)**, **Performa / Gaming**, dan **Overclock Performa (Cooler Optimal)** — seluruh nilai **PL1, PL2, SpeedShift Min/Max, dan EPP** dapat dikustomisasi lewat **Preset Editor** sesuai *sweet spot* laptop Anda.
+  - **Kalibrasi Pendingin 15 Detik** untuk menguji batas aman termal (*Thermal Ceiling*) sebelum tuning agresif.
+- **Native RAM & Cache Optimizer (7 Area Memori Windows)**
+  - Membersihkan *Working Set*, *Standby List*, *Standby List Low Priority*, *Modified Page List*, *Combined Page List*, *System File Cache*, *Modified File Cache*, dan *Registry Cache*.
+  - **Auto-Clean Background** dengan **Safe Auto-Clean SSD Mode** (mencegah *write amplification* berlebihan pada SSD).
+  - **Toast Notification Modern** di pojok kanan bawah (tanpa notifikasi ganda).
+- **Integrasi ThrottleStop 9.6 (Auto-Detect & Auto-Download)**
+  - Mengatur **Long Power PL1**, **Short Power PL2**, **Sync MMIO**, **SpeedShift Min/Max**, dan **EPP** langsung ke `ThrottleStop.ini`.
+  - Jika `ThrottleStop.exe` belum ada di perangkat, aplikasi dapat mengunduh dan mengekstraknya secara otomatis.
+- **Battery Charge Threshold & Smart Care (ThinkPad / OEM)**
+  - **ThinkPad Native (`PWRMGRV` / Lenovo WMI):** Mengatur batas *Start/Stop Charge Threshold* (mis. `40% – 80%`) langsung ke Lenovo Power Management Driver.
+  - **Universal OEM Smart Battery Alert:** Memantau persentase baterai di background dan memberi notifikasi Toast saat baterai mencapai batas cas atas atau batas aman bawah.
+- **Kesehatan Perangkat & Audit Transparansi**
+  - **Health Score (`0–100`)**, laporan **BatteryReport** (*Design vs Full Charge Capacity*, *Wear Level %*, *Cycle Count*), **SSD & SMART**, **Folder Temp Cleaner**, **Event ID 37** (*Power Throttling*), **ACPI Thermal**, serta **Audit Service 2-Kolom**.
+- **Video Showcase (Remotion)**
+  - Proyek animasi showcase Full HD (`1920×1080`, 30 fps) tersedia di folder [showcase-video](showcase-video/README.md) (`ATunnerCodeShowcase`).
 
 ---
 
@@ -32,7 +63,12 @@ cd T480sTuner
 build.bat
 ```
 
-Output akan dihasilkan di `ATunnerCode.exe` (dengan manifest Administrator/UAC dan ikon tertanam).
+Atau jika `ATunnerCode.exe` sedang berjalan, tentukan nama output alternatif (tetap menyertakan `app.ico` dan `app.manifest` UAC):
+
+```bat
+cd T480sTuner
+build.bat ..\ATunnerCode_Updated.exe
+```
 
 ### Argumen CLI Opsional
 
@@ -47,7 +83,7 @@ ATunnerCode dirancang dengan prinsip transparansi penuh agar pengguna dan penguj
 
 - **Mengapa Meminta Izin Administrator (`UAC`):**
   1. Memanggil `NtSetSystemInformation` dan mengaktifkan privilege memori (`SeProfileSingleProcessPrivilege`, `SeIncreaseQuotaPrivilege`, `SeDebugPrivilege`) untuk membersihkan cache RAM Windows.
-  2. Membaca/mengatur skema daya (`powercfg` / `PowerSchemes` Registry), menonaktifkan service opsional (`DiagTrack`, `SysMain`), dan membaca metrik kesehatan SSD (`MSFT_StorageReliabilityCounter`).
+  2. Membaca/mengatur skema daya (`powercfg` / `PowerSchemes` Registry), mengatur Charge Threshold ThinkPad (`PWRMGRV`), menonaktifkan service opsional (`DiagTrack`, `SysMain`), dan membaca metrik kesehatan SSD (`MSFT_StorageReliabilityCounter`).
 - **Apa yang TIDAK Dilakukan Aplikasi:**
   - Tidak memasang driver kernel Ring-0 pihak ketiga secara diam-diam.
   - Tidak mengirim data telemetri, tidak ada keylogger, dan tidak ada pengambilan layar.
@@ -55,13 +91,3 @@ ATunnerCode dirancang dengan prinsip transparansi penuh agar pengguna dan penguj
 - **Batasan Sensor Suhu & Voltase (Hasil Inspeksi `HWMonitor.exe`):**
   - Aplikasi pemantau hardware seperti CPUID HWMonitor menggunakan driver kernel Ring-0 (`CreateServiceW` + `DeviceIoControl` + `SetThreadAffinityMask`) untuk membaca MSR suhu per-core dan voltase VID langsung dari CPU.
   - Karena ATunnerCode menjaga keamanan tanpa memasang driver kernel sendiri, pemantauan termal menggunakan metode native berlapis: **Windows Event Log `Kernel-Processor-Power` (Event ID 37)**, **Context-Aware Clock-Drop Detector** (hanya aktif saat AC & bukan mode Hemat Baterai), serta **ACPI Thermal Zone** bila diekspos oleh BIOS.
-
----
-
-## Rencana Pengembangan Selanjutnya
-
-Lihat [ROADMAP.md](ROADMAP.md) untuk rancangan lengkap fase berikutnya:
-1. Universal Hardware Auto-Detection (Intel, AMD Ryzen, NVIDIA/AMD dGPU).
-2. Privacy-First Screen Time & Activity Context Tracker (lokal tanpa keylogger/screenshot).
-3. Integrasi **Gemini Interactions API** (BYOK + Structured Output) sebagai AI Smart Preset Advisor.
-4. Rilis penuh Open-Source (Lisensi MIT).
