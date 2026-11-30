@@ -148,6 +148,7 @@ namespace T480sTuner.UI
         private TextBlock _txtThermalHealth;
         private TextBlock _txtOsHealth;
         private StackPanel _serviceAuditPanel;
+        private Border _battThreshCard;
         private CheckBox _chkBattThreshold;
         private TextBox _txtBattStartPct;
         private TextBox _txtBattStopPct;
@@ -1963,9 +1964,10 @@ namespace T480sTuner.UI
 
             stack.Children.Add(grid);
 
-            // Battery Charge Threshold & Smart Care Card (ThinkPad / OEM)
-            var battThreshCard = CreateGroupCard("Battery Charge Threshold & Smart Care (ThinkPad / OEM)");
-            var btPanel = (StackPanel)battThreshCard.Child;
+            // Battery Charge Threshold Card (only visible when hardware/driver supported)
+            _battThreshCard = CreateGroupCard("Battery Charge Threshold (ThinkPad / OEM)");
+            _battThreshCard.Visibility = Visibility.Collapsed;
+            var btPanel = (StackPanel)_battThreshCard.Child;
             _txtBattThresholdInfo = new TextBlock
             {
                 Text = "Mendeteksi dukungan kontrol batas cas ThinkPad/OEM...",
@@ -2004,7 +2006,8 @@ namespace T480sTuner.UI
             _txtBattStartPct = new TextBox
             {
                 Text = _settings.BatteryCareStartPct.ToString(),
-                Width = 54,
+                Width = 64,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
                 Margin = new Thickness(0, 0, 14, 0)
             };
             btRow.Children.Add(_txtBattStartPct);
@@ -2019,7 +2022,8 @@ namespace T480sTuner.UI
             _txtBattStopPct = new TextBox
             {
                 Text = _settings.BatteryCareStopPct.ToString(),
-                Width = 54,
+                Width = 64,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
                 Margin = new Thickness(0, 0, 14, 0)
             };
             btRow.Children.Add(_txtBattStopPct);
@@ -2044,7 +2048,7 @@ namespace T480sTuner.UI
             };
             btRow.Children.Add(btnApplyBatt);
             btPanel.Children.Add(btRow);
-            stack.Children.Add(battThreshCard);
+            stack.Children.Add(_battThreshCard);
 
             // Service Transparency Audit Card (2-column grid populated dynamically)
             var auditCard = CreateGroupCard("Transparansi Service & Akses Sistem");
@@ -2631,11 +2635,16 @@ namespace T480sTuner.UI
                         _serviceAuditPanel.Children.RemoveAt(2);
 
                     var btStatus = BatteryChargeThreshold.Detect(_hardware);
-                    _txtBattThresholdInfo.Text = string.Format("Backend: {0}  •  {1}", btStatus.BackendName, btStatus.Notes);
                     if (btStatus.HardwareSupported)
                     {
+                        _battThreshCard.Visibility = Visibility.Visible;
+                        _txtBattThresholdInfo.Text = string.Format("Backend: {0}  •  {1}", btStatus.BackendName, btStatus.Notes);
                         _txtBattStartPct.Text = btStatus.StartPercent.ToString();
                         _txtBattStopPct.Text = btStatus.StopPercent.ToString();
+                    }
+                    else
+                    {
+                        _battThreshCard.Visibility = Visibility.Collapsed;
                     }
 
                     var auditGrid = new UniformGrid { Columns = 2 };
