@@ -185,8 +185,11 @@ namespace T480sTuner.UI
         private Button _btnApplyAi;
         private AiPresetRecommendation _latestAiRec;
 
-        // Activity Log
+        // Activity Log (Collapsible)
         private TextBox _txtLog;
+        private TextBlock _txtLogLatest;
+        private RowDefinition _logRow;
+        private bool _logExpanded = false;
 
         // Tour Guide Highlight Mode & Beginner Helpers
         private Grid _windowLayerHost;
@@ -277,7 +280,7 @@ namespace T480sTuner.UI
             catch { }
 
             var root = new Grid();
-            root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(68) });
+            root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(196) });
             root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
             var sidebar = BuildSidebar();
@@ -288,7 +291,8 @@ namespace T480sTuner.UI
             rightShell.RowDefinitions.Add(new RowDefinition { Height = new GridLength(48) });
             rightShell.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             rightShell.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            rightShell.RowDefinitions.Add(new RowDefinition { Height = new GridLength(86) });
+            _logRow = new RowDefinition { Height = new GridLength(36) };
+            rightShell.RowDefinitions.Add(_logRow);
 
             var topBar = BuildTopBar();
             Grid.SetRow(topBar, 0);
@@ -515,65 +519,64 @@ namespace T480sTuner.UI
 
             var dock = new DockPanel();
 
-            var brand = new Border
+            var brand = new StackPanel
             {
-                Margin = new Thickness(0, 14, 0, 14),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                ToolTip = "ATunnerCode — Pitwall Hardware & RAM Suite"
+                Orientation = Orientation.Horizontal,
+                Margin = new Thickness(14, 16, 14, 14),
+                ToolTip = "ATunnerCode — Clean Slate Laptop Suite"
             };
-            brand.Child = UiIcons.CreateBrandLogo(32);
+            brand.Children.Add(UiIcons.CreateBrandLogo(32));
+            var brandTxt = new StackPanel { Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            brandTxt.Children.Add(new TextBlock { Text = "ATunnerCode", FontSize = 14, FontWeight = FontWeights.Bold, Foreground = ModernTheme.TextPrimary });
+            brandTxt.Children.Add(new TextBlock { Text = "Laptop Suite", FontSize = 10.5, Foreground = ModernTheme.TextMuted });
+            brand.Children.Add(brandTxt);
             DockPanel.SetDock(brand, Dock.Top);
             dock.Children.Add(brand);
 
             var bottomCard = new Border
             {
-                Margin = new Thickness(8, 8, 8, 12),
-                Padding = new Thickness(6, 8, 6, 8),
+                Margin = new Thickness(10, 8, 10, 12),
+                Padding = new Thickness(10),
                 Background = ModernTheme.BgCard,
                 BorderBrush = ModernTheme.BorderSubtle,
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8),
-                ToolTip = "Pemakaian RAM saat ini (klik Bersihkan untuk flush cepat)"
+                CornerRadius = new CornerRadius(10)
             };
-            var bStack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+            var bStack = new StackPanel();
+            var ramRow = new Grid();
+            ramRow.Children.Add(new TextBlock { Text = "RAM", FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = ModernTheme.TextSecondary, HorizontalAlignment = HorizontalAlignment.Left });
             _txtSideRamPct = new TextBlock
             {
                 Text = "--%",
                 FontSize = 12,
                 FontWeight = FontWeights.Bold,
                 Foreground = ModernTheme.AccentGreen,
-                HorizontalAlignment = HorizontalAlignment.Center
+                HorizontalAlignment = HorizontalAlignment.Right
             };
             ModernTheme.SetTabular(_txtSideRamPct);
+            ramRow.Children.Add(_txtSideRamPct);
 
             _txtSideRamDetail = new TextBlock
             {
                 Text = "-- / -- GB",
-                Visibility = Visibility.Collapsed
+                FontSize = 10.8,
+                Foreground = ModernTheme.TextMuted,
+                Margin = new Thickness(0, 2, 0, 6)
             };
+            ModernTheme.SetTabular(_txtSideRamDetail);
 
-            _sideRamTrack = new Grid { Height = 4, Width = 38, Margin = new Thickness(0, 5, 0, 8) };
-            _sideRamTrack.Children.Add(new Border
-            {
-                Background = ModernTheme.BgInput,
-                CornerRadius = new CornerRadius(2)
-            });
-            _sideRamFill = new Border
-            {
-                Background = ModernTheme.AccentGreen,
-                CornerRadius = new CornerRadius(2),
-                HorizontalAlignment = HorizontalAlignment.Left,
-                Width = 0
-            };
+            _sideRamTrack = new Grid { Height = 5, Margin = new Thickness(0, 0, 0, 9) };
+            _sideRamTrack.Children.Add(new Border { Background = ModernTheme.BgInput, CornerRadius = new CornerRadius(2.5) });
+            _sideRamFill = new Border { Background = ModernTheme.AccentGreen, CornerRadius = new CornerRadius(2.5), HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
             _sideRamTrack.Children.Add(_sideRamFill);
 
-            var btnClean = CreateButton("RAM", ModernTheme.AccentVolt, ModernTheme.AccentVolt);
-            btnClean.Padding = new Thickness(6, 4, 6, 4);
-            btnClean.FontSize = 10.5;
+            var btnClean = CreateButton("Bersihkan RAM", ModernTheme.AccentVolt, ModernTheme.AccentVolt);
+            btnClean.Padding = new Thickness(8, 5, 8, 5);
+            btnClean.FontSize = 11.5;
             btnClean.ToolTip = "Bersihkan RAM Sekarang";
             btnClean.Click += delegate { RunMemoryCleanAsync("Manual"); };
 
-            bStack.Children.Add(_txtSideRamPct);
+            bStack.Children.Add(ramRow);
             bStack.Children.Add(_txtSideRamDetail);
             bStack.Children.Add(_sideRamTrack);
             bStack.Children.Add(btnClean);
@@ -581,14 +584,14 @@ namespace T480sTuner.UI
             DockPanel.SetDock(bottomCard, Dock.Bottom);
             dock.Children.Add(bottomCard);
 
-            var navList = new StackPanel { Margin = new Thickness(10, 4, 10, 4) };
-            navList.Children.Add(CreateNavItem(0, UiIcons.Dashboard, "Dashboard & Preset", "Grafik CPU & mode cepat"));
+            var navList = new StackPanel { Margin = new Thickness(10, 2, 10, 4) };
+            navList.Children.Add(CreateNavItem(0, UiIcons.Dashboard, "Dashboard", "Grafik CPU & mode cepat"));
             navList.Children.Add(CreateNavItem(1, UiIcons.Memory, "Pembersih RAM", "Auto-clean & notifikasi"));
-            navList.Children.Add(CreateNavItem(2, UiIcons.Cpu, "CPU & UHD 620", "Frekuensi, suhu & layar"));
-            navList.Children.Add(CreateNavItem(3, UiIcons.Bolt, "TDP, PL1/PL2 & OC", "ThrottleStop 9.6 & Boost"));
-            navList.Children.Add(CreateNavItem(4, UiIcons.Sliders, "Optimasi Sistem", "Service & latensi net"));
-            navList.Children.Add(CreateNavItem(5, UiIcons.Shield, "Kesehatan & Audit", "Baterai, SSD & transparansi"));
-            navList.Children.Add(CreateNavItem(6, UiIcons.Activity, "Activity & Insights", "Screen time lokal & konteks"));
+            navList.Children.Add(CreateNavItem(2, UiIcons.Cpu, "CPU & Layar", "Frekuensi, suhu & layar"));
+            navList.Children.Add(CreateNavItem(3, UiIcons.Bolt, "Power & Boost", "ThrottleStop & Boost"));
+            navList.Children.Add(CreateNavItem(4, UiIcons.Sliders, "Optimasi OS", "Service & latensi net"));
+            navList.Children.Add(CreateNavItem(5, UiIcons.Shield, "Kesehatan", "Repasta, baterai & SSD"));
+            navList.Children.Add(CreateNavItem(6, UiIcons.Activity, "Activity & AI", "Screen time & Gemini AI"));
 
             dock.Children.Add(navList);
             outer.Child = dock;
@@ -599,24 +602,31 @@ namespace T480sTuner.UI
         {
             var border = new Border
             {
-                Width = 46,
-                Height = 44,
                 CornerRadius = new CornerRadius(8),
-                Margin = new Thickness(0, 0, 0, 6),
+                Padding = new Thickness(10, 9, 10, 9),
+                Margin = new Thickness(0, 0, 0, 4),
                 BorderThickness = new Thickness(1),
                 BorderBrush = Brushes.Transparent,
                 Background = Brushes.Transparent,
                 Cursor = System.Windows.Input.Cursors.Hand,
-                ToolTip = string.Format("{0}\n{1}", title, subtitle),
+                ToolTip = string.Format("{0} — {1}", title, subtitle),
                 Tag = index
             };
 
-            var grid = new Grid();
-            var icon = UiIcons.CreateIcon(iconData, ModernTheme.TextSecondary, 18);
+            var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var icon = UiIcons.CreateIcon(iconData, ModernTheme.TextSecondary, 16);
             icon.VerticalAlignment = VerticalAlignment.Center;
-            icon.HorizontalAlignment = HorizontalAlignment.Center;
-            grid.Children.Add(icon);
-            border.Child = grid;
+            icon.Margin = new Thickness(0, 0, 10, 0);
+            row.Children.Add(icon);
+            row.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.TextSecondary,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            border.Child = row;
 
             border.MouseEnter += delegate
             {
@@ -645,9 +655,11 @@ namespace T480sTuner.UI
                 bool active = (i == index);
                 _navItems[i].Background = active ? ModernTheme.BgCardElevated : Brushes.Transparent;
                 _navItems[i].BorderBrush = active ? ModernTheme.AccentVolt : Brushes.Transparent;
-                var grid = (Grid)_navItems[i].Child;
-                var icon = (Path)grid.Children[0];
+                var row = (StackPanel)_navItems[i].Child;
+                var icon = (Path)row.Children[0];
+                var lbl = (TextBlock)row.Children[1];
                 icon.Stroke = active ? ModernTheme.AccentVolt : ModernTheme.TextSecondary;
+                lbl.Foreground = active ? ModernTheme.TextPrimary : ModernTheme.TextSecondary;
             }
         }
 
@@ -753,31 +765,47 @@ namespace T480sTuner.UI
                 Background = ModernTheme.BgSidebar,
                 BorderBrush = ModernTheme.BorderSubtle,
                 BorderThickness = new Thickness(0, 1, 0, 0),
-                Padding = new Thickness(28, 8, 28, 10)
+                Padding = new Thickness(22, 6, 22, 6)
             };
 
             var dock = new DockPanel();
-            var header = new Grid { Margin = new Thickness(0, 0, 0, 5) };
-            header.Children.Add(new TextBlock
-            {
-                Text = "Riwayat Aktivitas",
-                FontSize = 11.5,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = ModernTheme.TextSecondary,
-                VerticalAlignment = VerticalAlignment.Center
-            });
+            var header = new Grid();
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var btnClear = new TextBlock
+            _txtLogLatest = new TextBlock
             {
-                Text = "Bersihkan Log",
-                FontSize = 11.5,
-                Foreground = ModernTheme.AccentBlue,
-                Cursor = System.Windows.Input.Cursors.Hand,
-                HorizontalAlignment = HorizontalAlignment.Right,
+                Text = "Siap — memantau sistem di background.",
+                FontSize = 11.2,
+                Foreground = ModernTheme.TextSecondary,
+                TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center
             };
+            Grid.SetColumn(_txtLogLatest, 0);
+            header.Children.Add(_txtLogLatest);
+
+            var rightBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var btnToggle = new TextBlock
+            {
+                Text = "Tampilkan Log",
+                FontSize = 11.2,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ModernTheme.AccentBlue,
+                Cursor = System.Windows.Input.Cursors.Hand,
+                Margin = new Thickness(12, 0, 12, 0)
+            };
+            var btnClear = new TextBlock
+            {
+                Text = "Bersihkan",
+                FontSize = 11.2,
+                Foreground = ModernTheme.TextMuted,
+                Cursor = System.Windows.Input.Cursors.Hand
+            };
             btnClear.MouseLeftButtonUp += delegate { _txtLog.Clear(); };
-            header.Children.Add(btnClear);
+            rightBtns.Children.Add(btnToggle);
+            rightBtns.Children.Add(btnClear);
+            Grid.SetColumn(rightBtns, 1);
+            header.Children.Add(rightBtns);
 
             DockPanel.SetDock(header, Dock.Top);
             dock.Children.Add(header);
@@ -788,12 +816,23 @@ namespace T480sTuner.UI
                 TextWrapping = TextWrapping.Wrap,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 FontFamily = new FontFamily("Consolas"),
-                FontSize = 11.5,
-                Foreground = ModernTheme.BrushFromHex("#CBD5E1"),
+                FontSize = 11,
+                Foreground = ModernTheme.TextSecondary,
                 Background = ModernTheme.BgInput,
-                Padding = new Thickness(10, 6, 10, 6)
+                Padding = new Thickness(10, 6, 10, 6),
+                Margin = new Thickness(0, 6, 0, 0),
+                Visibility = Visibility.Collapsed
             };
             dock.Children.Add(_txtLog);
+
+            btnToggle.MouseLeftButtonUp += delegate
+            {
+                _logExpanded = !_logExpanded;
+                _txtLog.Visibility = _logExpanded ? Visibility.Visible : Visibility.Collapsed;
+                _logRow.Height = new GridLength(_logExpanded ? 118 : 36);
+                btnToggle.Text = _logExpanded ? "Sembunyikan Log" : "Tampilkan Log";
+            };
+
             border.Child = dock;
             return border;
         }
@@ -2919,16 +2958,13 @@ namespace T480sTuner.UI
 
         private Button CreateButton(string text, SolidColorBrush bg, SolidColorBrush border)
         {
-            var btn = new Button
+            return new Button
             {
                 Content = text,
                 Style = (Style)Resources["ModernButton"],
                 Background = bg,
                 BorderBrush = border
             };
-            if (bg == ModernTheme.AccentVolt)
-                btn.Foreground = ModernTheme.BgCanvas;
-            return btn;
         }
 
         // ==================== LOGIC, TELEMETRY, NOTIFICATIONS & TRAY ====================
@@ -3653,14 +3689,7 @@ namespace T480sTuner.UI
                 BorderBrush = ModernTheme.AccentVolt,
                 BorderThickness = new Thickness(1.5),
                 CornerRadius = new CornerRadius(12),
-                Padding = new Thickness(16),
-                Effect = new System.Windows.Media.Effects.DropShadowEffect
-                {
-                    Color = Colors.Black,
-                    BlurRadius = 24,
-                    ShadowDepth = 6,
-                    Opacity = 0.65
-                }
+                Padding = new Thickness(16)
             };
 
             var st = new StackPanel();
@@ -3858,6 +3887,8 @@ namespace T480sTuner.UI
         private void Log(string message)
         {
             string line = string.Format("[{0:HH:mm:ss}] {1}", DateTime.Now, message);
+            if (_txtLogLatest != null)
+                _txtLogLatest.Text = line;
             if (_txtLog != null)
             {
                 _txtLog.AppendText(line + Environment.NewLine);
