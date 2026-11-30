@@ -1535,16 +1535,19 @@ namespace T480sTuner.UI
         private UIElement BuildCpuGpuPage()
         {
             var stack = new StackPanel();
+            string cpuTitle = _hardware.IsIntelCpu
+                ? string.Format("Tuning CPU & {0}", _hardware.GpuSummary.Replace("Intel(R) ", ""))
+                : string.Format("Tuning CPU ({0}) & iGPU", _hardware.PlatformClass);
             stack.Children.Add(CreatePageHeader(
-                "Tuning CPU i7-8650U & Grafis Intel UHD 620",
-                "Atur agresivitas Turbo Boost, frekuensi minimum/maksimum, SpeedShift EPP, manajemen daya UHD 620, dan stabilitas kecerahan layar."));
+                cpuTitle,
+                string.Format("Atur agresivitas Turbo Boost (Max {0:0.0} GHz), frekuensi min/max, EPP, manajemen daya iGPU, dan stabilitas kecerahan layar.", _hardware.MaxTurboGhz)));
 
-            var card = CreateGroupCard("Pengaturan Halus (Saat Colok Charger / AC)");
+            var card = CreateGroupCard("Pengaturan Halus (Tier-1 Universal • Saat Colok Charger / AC)");
             var st = (StackPanel)card.Child;
 
             var rowBoost = CreateControlRow(st,
                 "Mode Turbo Boost CPU",
-                "Menentukan agresivitas clock hingga 4.2 GHz. Pilih 'Aggressive' jika menggunakan cooler optimal untuk performa penuh.");
+                string.Format("Menentukan agresivitas clock hingga {0:0.0} GHz. Pilih 'Aggressive' jika menggunakan cooler optimal untuk performa penuh.", _hardware.MaxTurboGhz));
             _cmbBoostMode = new ComboBox { Width = 250 };
             _cmbBoostMode.Items.Add("0 - Disabled (Paling Adem)");
             _cmbBoostMode.Items.Add("1 - Enabled (Standar)");
@@ -1662,13 +1665,14 @@ namespace T480sTuner.UI
         {
             var stack = new StackPanel();
             stack.Children.Add(CreatePageHeader(
-                "Power Limit PL1/PL2 & Overclock Frekuensi (ThrottleStop 9.6)",
-                "Buka batas daya standar 15W ThinkPad T480s menjadi 25W–51W dan kunci multiplier frekuensi tinggi agar i7-8650U berjalan di boost penuh."));
+                "Power Limit PL1/PL2 & Boost (ThrottleStop Opsional — Intel Tier-2)",
+                string.Format("Buka batas daya standar {0}W ({1}) menjadi lebih tinggi sesuai kapasitas pendingin. Untuk laptop non-Intel, gunakan Mode Performa Tier-1 di Dashboard.",
+                    _hardware.BaselineTdpWatts, _hardware.PlatformClass)));
 
             var notice = new Border
             {
-                Background = ModernTheme.BrushFromHex("#182230"),
-                BorderBrush = ModernTheme.BrushFromHex("#2A4260"),
+                Background = ModernTheme.BrushFromHex(_hardware.IsIntelCpu ? "#182230" : "#2B1E14"),
+                BorderBrush = ModernTheme.BrushFromHex(_hardware.IsIntelCpu ? "#2A4260" : "#854D0E"),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(8),
                 Padding = new Thickness(14, 10, 14, 10),
@@ -1676,9 +1680,12 @@ namespace T480sTuner.UI
             };
             notice.Child = new TextBlock
             {
-                Text = "Info Teknis i7-8650U: Multiplier maksimum hardware terkunci di 42x (4.20 GHz 1–2 core / 3.90 GHz all-core). Mode Overclock di sini membuka batas daya PL1/PL2 + Sync MMIO + mengunci SpeedShift Multiplier agar frekuensi tetap tinggi tanpa turun ke 15W. Untuk undervolt FIVR mV, klik tombol 'FIVR' langsung di jendela ThrottleStop (bila tidak dikunci BIOS).",
+                Text = _hardware.IsIntelCpu
+                    ? string.Format("Info Teknis ({0}): Multiplier maksimum hardware {1}x ({2:0.0} GHz). Mode Overclock di sini membuka batas daya PL1/PL2 + Sync MMIO + mengunci SpeedShift Multiplier. Jika ThrottleStop tidak dipakai, Tier-1 Windows Power & EPP di Dashboard tetap bekerja mandiri.",
+                        _hardware.PlatformClass, _hardware.MaxTurboMultiplier, _hardware.MaxTurboGhz)
+                    : "Prosesor non-Intel (AMD Ryzen) terdeteksi. ThrottleStop hanya berlaku untuk CPU Intel — gunakan 4 Mode Performa Tier-1 (Windows Power & EPP) di Dashboard yang sudah aktif otomatis tanpa ThrottleStop.",
                 FontSize = 12,
-                Foreground = ModernTheme.BrushFromHex("#93C5FD"),
+                Foreground = ModernTheme.BrushFromHex(_hardware.IsIntelCpu ? "#93C5FD" : "#FCD34D"),
                 TextWrapping = TextWrapping.Wrap,
                 LineHeight = 17.5
             };

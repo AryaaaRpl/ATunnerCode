@@ -30,25 +30,26 @@ Untuk rancangan jangka panjang menuju *Universal Open-Source Laptop Tuner + AI A
 
 ## Fitur Utama (Hingga Fase 2)
 
-- **Pitwall Telemetry UI (Acid Volt Dark)**
-  - **68px Icon Rail** yang lega, font modern `Segoe UI Variable Text`, dan *tabular numerals* agar angka metrik tidak goyang.
-  - **Grafik CPU ala Windows Task Manager:** Grid 2D penuh (*% Utilization* 0–100% + trace *Clock GHz*), sumbu `60 seconds`, serta perbandingan performa *Sebelum → Sesudah* saat berpindah preset.
+- **Pitwall Telemetry UI (Acid Volt Dark) & Ramah Pemula**
+  - **68px Icon Rail** yang lega, font modern `Segoe UI Variable Text`, dan *tabular numerals*.
+  - **Tour Guide Highlight Mode (Spotlight 5 Langkah)** otomatis saat pertama kali dibuka (atau lewat tombol **`? Panduan`**) + **Tooltip bahasa awam** + tombol **Auto-Setup Aman (1-Klik Pemula)** untuk pengguna baru.
+  - **CPU & Thermal Oscilloscope ala Windows Task Manager:** Grid 2D penuh (*Load %*, *Dynamic Clock GHz* via `% Processor Performance`, dan *Suhu °C* 2-Layer `MSAcpi_ThermalZoneTemperature` + `Win32_PerfFormattedData_Counters_ThermalZoneInformation`).
 - **3-Layer Adaptive TDP/EPP & Editable Presets**
-  - Deteksi otomatis profil hardware (`HardwareProfiler`): model laptop, CPU, core/thread, GPU, kecepatan RAM (MHz), `BaselineTdpWatts`, dan `MaxTurboGhz`.
+  - Deteksi otomatis profil hardware (`HardwareProfiler`): model laptop, CPU (Intel & AMD Tier-1 Universal), core/thread, GPU, kecepatan RAM (MHz), `BaselineTdpWatts`, dan `MaxTurboGhz`.
   - 4 Mode Performa: **Hemat Baterai (Quiet)**, **Harian Seimbang (Sweet)**, **Performa / Gaming**, dan **Overclock Performa (Cooler Optimal)** — seluruh nilai **PL1, PL2, SpeedShift Min/Max, dan EPP** dapat dikustomisasi lewat **Preset Editor** sesuai *sweet spot* laptop Anda.
   - **Kalibrasi Pendingin 15 Detik** untuk menguji batas aman termal (*Thermal Ceiling*) sebelum tuning agresif.
 - **Native RAM & Cache Optimizer (7 Area Memori Windows)**
   - Membersihkan *Working Set*, *Standby List*, *Standby List Low Priority*, *Modified Page List*, *Combined Page List*, *System File Cache*, *Modified File Cache*, dan *Registry Cache*.
   - **Auto-Clean Background** dengan **Safe Auto-Clean SSD Mode** (mencegah *write amplification* berlebihan pada SSD).
-  - **Toast Notification Modern** di pojok kanan bawah (tanpa notifikasi ganda).
-- **Integrasi ThrottleStop 9.6 (Auto-Detect & Auto-Download)**
-  - Mengatur **Long Power PL1**, **Short Power PL2**, **Sync MMIO**, **SpeedShift Min/Max**, dan **EPP** langsung ke `ThrottleStop.ini`.
-  - Jika `ThrottleStop.exe` belum ada di perangkat, aplikasi dapat mengunduh dan mengekstraknya secara otomatis.
+  - **Fullscreen-Aware Toast & Custom Sound:** Saat user bermain game/menonton di mode fullscreen, popup Toast otomatis disembunyikan dan hanya memutar suara notifikasi custom tertanam (`notify.mp3`).
+- **Integrasi ThrottleStop 9.6 (Opsional Intel Tier-2 • Auto-Detect & Auto-Download)**
+  - Mengatur **Long Power PL1**, **Short Power PL2**, **Sync MMIO**, **SpeedShift Min/Max**, dan **EPP** langsung ke `ThrottleStop.ini`. Pada laptop non-Intel (AMD Ryzen), Tier-1 Windows Power & EPP tetap berjalan penuh tanpa ThrottleStop.
 - **Battery Charge Threshold & Smart Care (ThinkPad / OEM)**
-  - **ThinkPad Native (`PWRMGRV` / Lenovo WMI):** Mengatur batas *Start/Stop Charge Threshold* (mis. `40% – 80%`) langsung ke Lenovo Power Management Driver.
+  - **ThinkPad Native (`PWRMGRV` / Lenovo WMI):** Mengatur batas *Start/Stop Charge Threshold* (mis. `40% – 80%`) langsung ke Lenovo Power Management Driver (otomatis disembunyikan di UI jika laptop tidak mendukung kontrol hardware).
   - **Universal OEM Smart Battery Alert:** Memantau persentase baterai di background dan memberi notifikasi Toast saat baterai mencapai batas cas atas atau batas aman bawah.
-- **Kesehatan Perangkat & Audit Transparansi**
-  - **Health Score (`0–100`)**, laporan **BatteryReport** (*Design vs Full Charge Capacity*, *Wear Level %*, *Cycle Count*), **SSD & SMART**, **Folder Temp Cleaner**, **Event ID 37** (*Power Throttling*), **ACPI Thermal**, serta **Audit Service 2-Kolom**.
+- **Kesehatan Perangkat, Diagnostik Repasta/Debu & Audit Transparansi**
+  - **Health Score (`0–100`)** & **Diagnostik Repasta/Debu 3-Tingkat (`OPTIMAL` / `HANGAT` / `DISARANKAN BERSIH DEBU / REPASTA`)** berbasis rata-rata suhu idle, *thermal stress* `>= 88°C`, **Event ID 37**, dan *AC Clock-Drop*.
+  - Laporan **BatteryReport**, **SSD & SMART**, **Folder Temp Cleaner**, serta **Audit Service 2-Kolom**.
 - **Video Showcase (Remotion)**
   - Proyek animasi showcase Full HD (`1920×1080`, 30 fps) tersedia di folder [showcase-video](showcase-video/README.md) (`ATunnerCodeShowcase`).
 - **Privacy-First Screen Time Engine (Tab *Activity & Insights*)**
