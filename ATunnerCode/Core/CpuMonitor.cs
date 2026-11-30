@@ -1,5 +1,8 @@
 using System;
+using System.Diagnostics;
+using System.Management;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace T480sTuner.Core
 {
@@ -11,6 +14,7 @@ namespace T480sTuner.Core
         public double LoadPercent;
         public bool IsOnAc;
         public int BatteryPercent;
+        public double? TempCelsius;
 
         public double CurrentGhz { get { return CurrentMhz / 1000.0; } }
         public double MaxGhz { get { return MaxMhz / 1000.0; } }
@@ -22,6 +26,11 @@ namespace T480sTuner.Core
         private ulong _prevKernel;
         private ulong _prevUser;
         private bool _hasPrev;
+        private PerformanceCounter _perfCounter;
+        private bool _perfCounterInitAttempted;
+        private DateTime _lastTempCheck = DateTime.MinValue;
+        private double? _cachedTempC;
+        private int _tempQueryRunning = 0;
 
         public CpuTelemetry Sample()
         {
@@ -110,6 +119,59 @@ namespace T480sTuner.Core
                 }
             }
             catch { }
+
+            // 4. Real-time dynamic CPU Frequency via Windows "% Processor Performance" (matches Task Manager)
+            try
+            {
+                if (!_perfCounterInitAttempted)
+                {
+                    _perfCounterInitAttempted = true;
+                    _perfCounter = new PerformanceCounter("Processor Information", "% Processor Performance", "_Total");
+                    _perfCounter.NextValue();
+                }
+                else if (_perfCounter != null)
+                {
+                    double perfPct = _perfCounter.NextValue();
+                    double baseMhz = telemetry.MaxMhz > 0 ? telemetry.MaxMhz : 2100.0;
+                    if (perfPct > 1.0 && perfPct < 500.0)
+                        telemetry.CurrentMhz = baseMhz * (perfPct / 100.0);
+                }
+            }
+            catch { }
+
+            // 5. Non-blocking ACPI Thermal Zone Temperature (every 2s)
+            if ((DateTime.Now - _lastTempCheck).TotalSeconds >= 2.0 && Interlocked.Exchange(ref _tempQueryRunning, 1) == 0)
+            {
+                _lastTempCheck = DateTime.Now;
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    try
+                    {
+                        double? maxTemp = null;
+                        using (var searcher = new ManagementObjectSearcher(@"root\WMI", "SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature"))
+                        {
+                            foreach (ManagementObject obj in searcher.Get())
+                            {
+                                double dk = Convert.ToDouble(obj["CurrentTemperature"]);
+                                double c = (dk / 10.0) - 273.15;
+                                if (c > 15.0 && c < 115.0)
+                                {
+                                    if (!maxTemp.HasValue || c > maxTemp.Value)
+                                        maxTemp = c;
+                                }
+                            }
+                        }
+                        if (maxTemp.HasValue)
+                            _cachedTempC = maxTemp.Value;
+                    }
+                    catch { }
+                    finally
+                    {
+                        Interlocked.Exchange(ref _tempQueryRunning, 0);
+                    }
+                });
+            }
+            telemetry.TempCelsius = _cachedTempC;
 
             return telemetry;
         }

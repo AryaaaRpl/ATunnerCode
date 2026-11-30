@@ -41,6 +41,7 @@ namespace T480sTuner.UI
         private const int MaxCpuSamples = 36;
         private readonly List<double> _cpuGhzHistory = new List<double>();
         private readonly List<double> _cpuLoadHistory = new List<double>();
+        private readonly List<double> _cpuTempHistory = new List<double>();
         private double _latestCpuGhz = 0;
         private double _latestCpuLoad = 0;
         private string _currentModeName = "Memeriksa...";
@@ -83,6 +84,7 @@ namespace T480sTuner.UI
         private Polyline _cpuGhzLine;
         private Polygon _cpuGhzArea;
         private Polyline _cpuLoadLine;
+        private Polyline _cpuTempLine;
 
         // Mode Cards UI
         private readonly Dictionary<T480sProfile, Border> _modeCards = new Dictionary<T480sProfile, Border>();
@@ -988,14 +990,14 @@ namespace T480sTuner.UI
             var header = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
             header.Children.Add(new TextBlock
             {
-                Text = "CPU Oscilloscope (Frekuensi GHz & Beban %)",
+                Text = "CPU & Thermal Oscilloscope (GHz, Beban % & Suhu °C)",
                 FontSize = 13,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = ModernTheme.TextPrimary
             });
             _txtCpuLiveStats = new TextBlock
             {
-                Text = "Frekuensi: -- GHz  •  Load: --%  •  Max Spec: 4.20 GHz",
+                Text = "Frekuensi: -- GHz  •  Load: --%  •  Suhu: --°C  •  Daya: --",
                 FontSize = 11.5,
                 Foreground = ModernTheme.AccentVolt,
                 FontWeight = FontWeights.SemiBold,
@@ -1046,10 +1048,17 @@ namespace T480sTuner.UI
                 StrokeDashArray = new DoubleCollection { 4, 2 },
                 StrokeLineJoin = PenLineJoin.Round
             };
+            _cpuTempLine = new Polyline
+            {
+                Stroke = ModernTheme.AccentAmber,
+                StrokeThickness = 1.7,
+                StrokeLineJoin = PenLineJoin.Round
+            };
 
             _cpuChartCanvas.Children.Add(_cpuGhzArea);
             _cpuChartCanvas.Children.Add(_cpuLoadLine);
             _cpuChartCanvas.Children.Add(_cpuGhzLine);
+            _cpuChartCanvas.Children.Add(_cpuTempLine);
             chartBorder.Child = _cpuChartCanvas;
             st.Children.Add(chartBorder);
 
@@ -1065,8 +1074,9 @@ namespace T480sTuner.UI
             footerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
             var legend = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            legend.Children.Add(CreateLegendDot(ModernTheme.AccentBlue, "Utilization (0–100%)"));
+            legend.Children.Add(CreateLegendDot(ModernTheme.AccentBlue, "Load (%)"));
             legend.Children.Add(CreateLegendDot(ModernTheme.AccentVolt, string.Format("Clock (0–{0:0.0}G)", _hardware.MaxTurboGhz)));
+            legend.Children.Add(CreateLegendDot(ModernTheme.AccentAmber, "Suhu (0–100°C)"));
             Grid.SetColumn(legend, 0);
             footerGrid.Children.Add(legend);
 
@@ -1105,8 +1115,8 @@ namespace T480sTuner.UI
             double w = _cpuChartCanvas.ActualWidth;
             double h = _cpuChartCanvas.ActualHeight;
 
-            // Remove old gridlines (keep 3 series shapes)
-            while (_cpuChartCanvas.Children.Count > 3)
+            // Remove old gridlines (keep 4 series shapes)
+            while (_cpuChartCanvas.Children.Count > 4)
                 _cpuChartCanvas.Children.RemoveAt(0);
 
             double maxGhzScale = Math.Max(3.5, _hardware.MaxTurboGhz);
@@ -1138,6 +1148,7 @@ namespace T480sTuner.UI
             var ghzPts = new PointCollection();
             var areaPts = new PointCollection();
             var loadPts = new PointCollection();
+            var tempPts = new PointCollection();
 
             areaPts.Add(new Point(0, h));
             for (int i = 0; i < count; i++)
@@ -1152,6 +1163,13 @@ namespace T480sTuner.UI
                 ghzPts.Add(new Point(x, yGhz));
                 loadPts.Add(new Point(x, yLoad));
                 areaPts.Add(new Point(x, yLoad));
+
+                if (i < _cpuTempHistory.Count && _cpuTempHistory[i] > 0)
+                {
+                    double tempNorm = Math.Max(0, Math.Min(1.0, _cpuTempHistory[i] / 100.0));
+                    double yTemp = h - (tempNorm * (h - 6)) - 3;
+                    tempPts.Add(new Point(x, yTemp));
+                }
             }
             double lastX = (double)(count - 1) / (MaxCpuSamples - 1) * w;
             areaPts.Add(new Point(lastX, h));
@@ -1159,6 +1177,7 @@ namespace T480sTuner.UI
             _cpuGhzLine.Points = ghzPts;
             _cpuGhzArea.Points = areaPts;
             _cpuLoadLine.Points = loadPts;
+            if (_cpuTempLine != null) _cpuTempLine.Points = tempPts;
         }
 
         private Border CreateMetricCard(string label, TextBlock valueBlock, TextBlock subBlock, Thickness margin)
@@ -3091,11 +3110,14 @@ namespace T480sTuner.UI
 
             _cpuGhzHistory.Add(cpu.CurrentGhz);
             _cpuLoadHistory.Add(cpu.LoadPercent);
+            _cpuTempHistory.Add(cpu.TempCelsius.HasValue ? cpu.TempCelsius.Value : 0);
             if (_cpuGhzHistory.Count > MaxCpuSamples) _cpuGhzHistory.RemoveAt(0);
             if (_cpuLoadHistory.Count > MaxCpuSamples) _cpuLoadHistory.RemoveAt(0);
+            if (_cpuTempHistory.Count > MaxCpuSamples) _cpuTempHistory.RemoveAt(0);
 
-            _txtCpuLiveStats.Text = string.Format("Frekuensi: {0:0.00} GHz  •  Load: {1:0}%  •  Daya: {2} ({3}%)",
-                cpu.CurrentGhz, cpu.LoadPercent, cpu.IsOnAc ? "Charger (AC)" : "Baterai", cpu.BatteryPercent);
+            string tempTxt = cpu.TempCelsius.HasValue ? string.Format("{0:0.0}°C", cpu.TempCelsius.Value) : "--°C";
+            _txtCpuLiveStats.Text = string.Format("Frekuensi: {0:0.00} GHz  •  Load: {1:0}%  •  Suhu: {2}  •  Daya: {3} ({4}%)",
+                cpu.CurrentGhz, cpu.LoadPercent, tempTxt, cpu.IsOnAc ? "AC" : "Baterai", cpu.BatteryPercent);
 
             if (_activeProfile.HasValue && _modeMeasuredLabels.ContainsKey(_activeProfile.Value))
             {
