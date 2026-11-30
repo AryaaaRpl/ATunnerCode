@@ -2063,7 +2063,7 @@ namespace T480sTuner.UI
                 Log(msg);
                 RefreshHealthReportAsync(false);
                 if (_chkUseToast.IsChecked == true)
-                    new ToastWindow("ATunnerCode • Battery Care", "Pengaturan Batas Baterai Disimpan", msg, ModernTheme.AccentGreen, delegate { ShowFromTray(); }).Show();
+                    ShowToastNotification("ATunnerCode • Battery Care", "Pengaturan Batas Baterai Disimpan", msg, ModernTheme.AccentGreen);
             };
             btRow.Children.Add(btnApplyBatt);
             btPanel.Children.Add(btRow);
@@ -2913,13 +2913,26 @@ namespace T480sTuner.UI
 
             if (_chkUseToast.IsChecked == true)
             {
-                var toast = new ToastWindow(title, mainMsg, meta, ModernTheme.AccentGreen, delegate { ShowFromTray(); });
-                toast.Show();
+                ShowToastNotification(title, mainMsg, meta, ModernTheme.AccentGreen);
             }
             else if (_chkUseTrayBalloon.IsChecked == true && _trayIcon != null)
             {
-                _trayIcon.ShowBalloonTip(3500, title, mainMsg + Environment.NewLine + meta, WinForms.ToolTipIcon.Info);
+                NotificationHelper.PlayNotifySound();
+                if (!NotificationHelper.IsUserInFullscreen())
+                    _trayIcon.ShowBalloonTip(3500, title, mainMsg + Environment.NewLine + meta, WinForms.ToolTipIcon.Info);
             }
+        }
+
+        private void ShowToastNotification(string title, string mainMsg, string meta, SolidColorBrush accent)
+        {
+            NotificationHelper.PlayNotifySound();
+            if (NotificationHelper.IsUserInFullscreen())
+            {
+                Log("Mode fullscreen terdeteksi: Toast disembunyikan, suara notifikasi diputar.");
+                return;
+            }
+            var toast = new ToastWindow(title, mainMsg, meta, accent, delegate { ShowFromTray(); });
+            toast.Show();
         }
 
         private void SetupTray()
@@ -3056,7 +3069,7 @@ namespace T480sTuner.UI
                     Log("Charger dicabut -> otomatis beralih ke Hemat Baterai untuk menjaga keawetan sel baterai.");
                     ApplyPowerProfileAsync(T480sProfile.BatteryEco);
                     if (_chkUseToast.IsChecked == true)
-                        new ToastWindow("ATunnerCode • Charger Dicabut", "Otomatis beralih ke Hemat Baterai", "Menjaga suhu & umur sel baterai.", ModernTheme.AccentGreen, delegate { ShowFromTray(); }).Show();
+                        ShowToastNotification("ATunnerCode • Charger Dicabut", "Otomatis beralih ke Hemat Baterai", "Menjaga suhu & umur sel baterai.", ModernTheme.AccentGreen);
                 }
                 else
                 {
@@ -3068,7 +3081,7 @@ namespace T480sTuner.UI
                         Log("Charger terhubung -> kembali ke mode AC: " + acProf);
                         ApplyPowerProfileAsync(acProf);
                         if (_chkUseToast.IsChecked == true)
-                            new ToastWindow("ATunnerCode • Charger Terhubung", "Kembali ke mode " + acProf, "Daya AC aktif.", ModernTheme.AccentBlue, delegate { ShowFromTray(); }).Show();
+                            ShowToastNotification("ATunnerCode • Charger Terhubung", "Kembali ke mode " + acProf, "Daya AC aktif.", ModernTheme.AccentBlue);
                     }
                 }
             }
@@ -3092,19 +3105,19 @@ namespace T480sTuner.UI
                 {
                     _lastBatteryCareAlert = DateTime.Now;
                     if (_chkUseToast.IsChecked == true)
-                        new ToastWindow("ATunnerCode • Battery Care",
+                        ShowToastNotification("ATunnerCode • Battery Care",
                             string.Format("Baterai mencapai {0}% (Batas {1}%)", cpu.BatteryPercent, _settings.BatteryCareStopPct),
                             "Cabut charger atau gunakan Charge Threshold untuk menjaga umur sel.",
-                            ModernTheme.AccentGreen, delegate { ShowFromTray(); }).Show();
+                            ModernTheme.AccentGreen);
                 }
                 else if (!cpu.IsOnAc && cpu.BatteryPercent <= _settings.BatteryCareStartPct)
                 {
                     _lastBatteryCareAlert = DateTime.Now;
                     if (_chkUseToast.IsChecked == true)
-                        new ToastWindow("ATunnerCode • Battery Care",
+                        ShowToastNotification("ATunnerCode • Battery Care",
                             string.Format("Baterai tersisa {0}%", cpu.BatteryPercent),
                             "Segera colok charger agar sel baterai tidak stres di bawah batas aman.",
-                            ModernTheme.AccentAmber, delegate { ShowFromTray(); }).Show();
+                            ModernTheme.AccentAmber);
                 }
             }
 
