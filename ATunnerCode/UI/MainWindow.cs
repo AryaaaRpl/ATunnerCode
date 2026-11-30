@@ -186,6 +186,24 @@ namespace T480sTuner.UI
         // Activity Log
         private TextBox _txtLog;
 
+        // Tour Guide Highlight Mode & Beginner Helpers
+        private Grid _windowLayerHost;
+        private Border _tourCpuCard;
+        private UniformGrid _tourModeGrid;
+        private Button _tourBtnTopClean;
+        private Button _tourBtnAutoSetup;
+        private Grid _tourOverlay;
+        private Path _tourBackdrop;
+        private Canvas _tourCanvas;
+        private Border _tourHighlightRing;
+        private Border _tourCard;
+        private TextBlock _txtTourStep;
+        private TextBlock _txtTourTitle;
+        private TextBlock _txtTourBody;
+        private Button _btnTourPrev;
+        private Button _btnTourNext;
+        private int _tourStepIndex = 0;
+
         public MainWindow()
         {
             _settings = AppSettings.Load();
@@ -204,6 +222,12 @@ namespace T480sTuner.UI
             RefreshHealthReportAsync(false);
             CheckForUpdateAsync();
             StartupThrottleStopCheckAsync();
+
+            if (!_settings.HasCompletedTour)
+            {
+                Dispatcher.BeginInvoke(new Action(delegate { StartTour(0); }),
+                    System.Windows.Threading.DispatcherPriority.Loaded);
+            }
 
             Log(string.Format("ATunnerCode aktif. Terdeteksi: {0} {1} | {2} ({3}C/{4}T) | {5} | RAM {6:0.0} GB {7} MHz.",
                 _hardware.Manufacturer, _hardware.Model, _hardware.CpuName,
@@ -303,7 +327,15 @@ namespace T480sTuner.UI
             Grid.SetColumn(rightShell, 1);
             root.Children.Add(rightShell);
 
-            Content = root;
+            _windowLayerHost = new Grid();
+            _windowLayerHost.Children.Add(root);
+            _windowLayerHost.Children.Add(BuildTourOverlay());
+            _windowLayerHost.SizeChanged += delegate
+            {
+                if (_tourOverlay != null && _tourOverlay.Visibility == Visibility.Visible)
+                    PositionTourStep(_tourStepIndex);
+            };
+            Content = _windowLayerHost;
         }
 
         private UIElement BuildProgressBanner()
@@ -643,12 +675,21 @@ namespace T480sTuner.UI
                 VerticalAlignment = VerticalAlignment.Center
             };
 
-            var btnTopClean = CreateButton("Bersihkan RAM", ModernTheme.AccentVolt, ModernTheme.AccentVolt);
-            btnTopClean.Padding = new Thickness(12, 4, 12, 4);
-            btnTopClean.FontSize = 11.5;
-            btnTopClean.Margin = new Thickness(0, 0, 8, 0);
-            btnTopClean.Click += delegate { RunMemoryCleanAsync("Manual"); };
-            rightBar.Children.Add(btnTopClean);
+            var btnTour = CreateButton("? Panduan", ModernTheme.BgCard, ModernTheme.BorderHover);
+            btnTour.Padding = new Thickness(10, 4, 10, 4);
+            btnTour.FontSize = 11.5;
+            btnTour.Margin = new Thickness(0, 0, 8, 0);
+            btnTour.ToolTip = "Buka Tour Guide interaktif untuk memahami fungsi tombol di ATunnerCode.";
+            btnTour.Click += delegate { StartTour(0); };
+            rightBar.Children.Add(btnTour);
+
+            _tourBtnTopClean = CreateButton("Bersihkan RAM", ModernTheme.AccentVolt, ModernTheme.AccentVolt);
+            _tourBtnTopClean.Padding = new Thickness(12, 4, 12, 4);
+            _tourBtnTopClean.FontSize = 11.5;
+            _tourBtnTopClean.Margin = new Thickness(0, 0, 8, 0);
+            _tourBtnTopClean.ToolTip = "Membuang tumpukan memori sampah Windows secara instan tanpa menutup aplikasi yang sedang Anda buka.";
+            _tourBtnTopClean.Click += delegate { RunMemoryCleanAsync("Manual"); };
+            rightBar.Children.Add(_tourBtnTopClean);
 
             var badge = new Border
             {
@@ -794,7 +835,11 @@ namespace T480sTuner.UI
             _updateBanner.Child = upGrid;
             stack.Children.Add(_updateBanner);
 
-            var dashHeader = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
+            var dashHeaderGrid = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+            dashHeaderGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            dashHeaderGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var dashHeader = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             dashHeader.Children.Add(new TextBlock
             {
                 Text = "Pitwall Telemetry & Preset",
@@ -809,17 +854,31 @@ namespace T480sTuner.UI
                 Foreground = ModernTheme.TextSecondary,
                 Margin = new Thickness(0, 2, 0, 0)
             });
-            stack.Children.Add(dashHeader);
+            Grid.SetColumn(dashHeader, 0);
+            dashHeaderGrid.Children.Add(dashHeader);
+
+            _tourBtnAutoSetup = CreateButton("Auto-Setup Aman (1-Klik Pemula)", ModernTheme.BgCardElevated, ModernTheme.AccentGreen);
+            _tourBtnAutoSetup.Foreground = ModernTheme.AccentGreen;
+            _tourBtnAutoSetup.Padding = new Thickness(13, 7, 13, 7);
+            _tourBtnAutoSetup.FontSize = 11.5;
+            _tourBtnAutoSetup.VerticalAlignment = VerticalAlignment.Center;
+            _tourBtnAutoSetup.ToolTip = "Cocok untuk pemula! Otomatis memilih mode Harian Seimbang, menyalakan Auto-Clean RAM aman SSD, Battery Care 25%–80%, dan Screen Time lokal.";
+            _tourBtnAutoSetup.Click += delegate { RunSafeAutoSetup(); };
+            Grid.SetColumn(_tourBtnAutoSetup, 1);
+            dashHeaderGrid.Children.Add(_tourBtnAutoSetup);
+
+            stack.Children.Add(dashHeaderGrid);
 
             // 1. Hero Pitwall Telemetry Split (Left 1.65*: CPU Oscilloscope | Right 1*: Stacked Readouts)
             var heroGrid = new Grid { Margin = new Thickness(0, 0, 0, 12) };
             heroGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.65, GridUnitType.Star) });
             heroGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) });
 
-            var cpuCard = BuildCpuGraphCard();
-            cpuCard.Margin = new Thickness(0, 0, 10, 0);
-            Grid.SetColumn(cpuCard, 0);
-            heroGrid.Children.Add(cpuCard);
+            _tourCpuCard = BuildCpuGraphCard();
+            _tourCpuCard.Margin = new Thickness(0, 0, 10, 0);
+            _tourCpuCard.ToolTip = "Grafik langsung kerja prosesor (Load %), kecepatan (GHz), dan suhu laptop (°C).";
+            Grid.SetColumn(_tourCpuCard, 0);
+            heroGrid.Children.Add(_tourCpuCard);
 
             var rightStack = new UniformGrid { Columns = 1, Rows = 3 };
 
@@ -867,8 +926,9 @@ namespace T480sTuner.UI
             bool pCust = PowerTuner.GetEffectivePresetSpecs(_hardware, T480sProfile.PerformanceGaming, _settings, out p1, out p2, out dummyMin, out dummyMax, out dummyEpp, out dummyWin);
             bool oCust = PowerTuner.GetEffectivePresetSpecs(_hardware, T480sProfile.OverclockSustained, _settings, out o1, out o2, out dummyMin, out dummyMax, out dummyEpp, out dummyWin);
 
-            var modeGrid = new UniformGrid { Columns = 2, Margin = new Thickness(0, 0, 0, 14) };
-            modeGrid.Children.Add(CreateModeCard(
+            _tourModeGrid = new UniformGrid { Columns = 2, Margin = new Thickness(0, 0, 0, 14) };
+            _tourModeGrid.ToolTip = "Pilih mode daya sesuai aktivitas. PL1/PL2 = batas tenaga prosesor (Watt); EPP = seberapa cepat CPU merespons (0 = paling ngebut, 168+ = hemat baterai).";
+            _tourModeGrid.Children.Add(CreateModeCard(
                 T480sProfile.BatteryEco,
                 UiIcons.Battery, string.Format("{0}{1}W/{2}W", eCust ? "Custom " : "Quiet ", e1, e2), ModernTheme.AccentGreen,
                 "Hemat Baterai (Quiet)",
@@ -877,7 +937,7 @@ namespace T480sTuner.UI
                 0.45, 0.95,
                 new Thickness(0, 0, 8, 12)));
 
-            modeGrid.Children.Add(CreateModeCard(
+            _tourModeGrid.Children.Add(CreateModeCard(
                 T480sProfile.BalancedDaily,
                 UiIcons.Balance, string.Format("{0}{1}W/{2}W", bCust ? "Custom " : "Sweet ", b1, b2), ModernTheme.AccentBlue,
                 "Harian Seimbang",
@@ -886,7 +946,7 @@ namespace T480sTuner.UI
                 0.72, 0.72,
                 new Thickness(8, 0, 0, 12)));
 
-            modeGrid.Children.Add(CreateModeCard(
+            _tourModeGrid.Children.Add(CreateModeCard(
                 T480sProfile.PerformanceGaming,
                 UiIcons.Spark, string.Format("{0}{1}W/{2}W", pCust ? "Custom " : "Turbo ", p1, p2), ModernTheme.AccentAmber,
                 "Performa / Gaming",
@@ -895,7 +955,7 @@ namespace T480sTuner.UI
                 0.88, 0.40,
                 new Thickness(0, 0, 8, 0)));
 
-            modeGrid.Children.Add(CreateModeCard(
+            _tourModeGrid.Children.Add(CreateModeCard(
                 T480sProfile.OverclockSustained,
                 UiIcons.Bolt, string.Format("{0}{1}W/{2}W", oCust ? "Custom " : "OC ", o1, o2), ModernTheme.AccentRed,
                 "Overclock Performa (Cooler Optimal)",
@@ -904,7 +964,7 @@ namespace T480sTuner.UI
                 1.00, 0.20,
                 new Thickness(8, 0, 0, 0)));
 
-            stack.Children.Add(modeGrid);
+            stack.Children.Add(_tourModeGrid);
 
             // AC/DC Battery Protection Bar
             var battCareCard = new Border
@@ -3518,6 +3578,237 @@ namespace T480sTuner.UI
                 _lastPowerSync = DateTime.MinValue;
                 RefreshLivePowerStateAsync();
             });
+        }
+
+        private UIElement BuildTourOverlay()
+        {
+            _tourOverlay = new Grid { Visibility = Visibility.Collapsed };
+
+            _tourBackdrop = new Path
+            {
+                Fill = new SolidColorBrush(Color.FromArgb(196, 4, 5, 8)),
+                IsHitTestVisible = true
+            };
+            _tourOverlay.Children.Add(_tourBackdrop);
+
+            _tourCanvas = new Canvas { ClipToBounds = true };
+
+            _tourHighlightRing = new Border
+            {
+                BorderBrush = ModernTheme.AccentVolt,
+                BorderThickness = new Thickness(2),
+                CornerRadius = new CornerRadius(10),
+                IsHitTestVisible = false
+            };
+            _tourCanvas.Children.Add(_tourHighlightRing);
+
+            _tourCard = new Border
+            {
+                Width = 370,
+                Background = ModernTheme.BgCardElevated,
+                BorderBrush = ModernTheme.AccentVolt,
+                BorderThickness = new Thickness(1.5),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(16),
+                Effect = new System.Windows.Media.Effects.DropShadowEffect
+                {
+                    Color = Colors.Black,
+                    BlurRadius = 24,
+                    ShadowDepth = 6,
+                    Opacity = 0.65
+                }
+            };
+
+            var st = new StackPanel();
+            _txtTourStep = new TextBlock
+            {
+                Text = "PANDUAN PEMULA • 1 / 5",
+                FontSize = 10.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = ModernTheme.AccentVolt,
+                Margin = new Thickness(0, 0, 0, 4)
+            };
+            _txtTourTitle = new TextBlock
+            {
+                Text = "",
+                FontSize = 15,
+                FontWeight = FontWeights.Bold,
+                Foreground = ModernTheme.TextPrimary,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 6)
+            };
+            _txtTourBody = new TextBlock
+            {
+                Text = "",
+                FontSize = 12,
+                Foreground = ModernTheme.TextSecondary,
+                TextWrapping = TextWrapping.Wrap,
+                LineHeight = 17.5,
+                Margin = new Thickness(0, 0, 0, 14)
+            };
+
+            var btnRow = new Grid();
+            var btnSkip = CreateButton("Lewati", ModernTheme.BgCard, ModernTheme.BorderSubtle);
+            btnSkip.Padding = new Thickness(10, 5, 10, 5);
+            btnSkip.FontSize = 11.5;
+            btnSkip.HorizontalAlignment = HorizontalAlignment.Left;
+            btnSkip.Click += delegate { FinishTour(); };
+            btnRow.Children.Add(btnSkip);
+
+            var rightBtns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            _btnTourPrev = CreateButton("Kembali", ModernTheme.BgCard, ModernTheme.BorderHover);
+            _btnTourPrev.Padding = new Thickness(10, 5, 10, 5);
+            _btnTourPrev.FontSize = 11.5;
+            _btnTourPrev.Margin = new Thickness(0, 0, 8, 0);
+            _btnTourPrev.Click += delegate
+            {
+                if (_tourStepIndex > 0) StartTour(_tourStepIndex - 1);
+            };
+            rightBtns.Children.Add(_btnTourPrev);
+
+            _btnTourNext = CreateButton("Lanjut", ModernTheme.AccentVolt, ModernTheme.AccentVolt);
+            _btnTourNext.Padding = new Thickness(14, 5, 14, 5);
+            _btnTourNext.FontSize = 11.5;
+            _btnTourNext.Click += delegate
+            {
+                if (_tourStepIndex < 4) StartTour(_tourStepIndex + 1);
+                else FinishTour();
+            };
+            rightBtns.Children.Add(_btnTourNext);
+            btnRow.Children.Add(rightBtns);
+
+            st.Children.Add(_txtTourStep);
+            st.Children.Add(_txtTourTitle);
+            st.Children.Add(_txtTourBody);
+            st.Children.Add(btnRow);
+            _tourCard.Child = st;
+            _tourCanvas.Children.Add(_tourCard);
+
+            _tourOverlay.Children.Add(_tourCanvas);
+            return _tourOverlay;
+        }
+
+        private void StartTour(int step)
+        {
+            _tourStepIndex = Math.Max(0, Math.Min(4, step));
+            SwitchPage(0);
+            _tourOverlay.Visibility = Visibility.Visible;
+            Dispatcher.BeginInvoke(new Action(delegate { PositionTourStep(_tourStepIndex); }),
+                System.Windows.Threading.DispatcherPriority.Render);
+        }
+
+        private void PositionTourStep(int step)
+        {
+            if (_windowLayerHost == null || _windowLayerHost.ActualWidth <= 0 || _windowLayerHost.ActualHeight <= 0)
+                return;
+
+            string[] titles = new string[]
+            {
+                "Pantau CPU & Suhu Secara Langsung",
+                "Pilih Mode Sesuai Aktivitas Anda",
+                "Auto-Setup Aman (1-Klik Pemula)",
+                "Bersihkan RAM Tanpa Menutup Aplikasi",
+                "Cek Umur Laptop, Repasta & Gemini AI"
+            };
+            string[] bodies = new string[]
+            {
+                "Grafik ini menunjukkan beban CPU (%), kecepatan prosesor (GHz), dan suhu (°C). Jika laptop terasa panas atau kecepatan turun terus, Anda langsung mengetahuinya di sini.",
+                "Tidak perlu paham angka Watt! Pilih 'Hemat Baterai' untuk ngetik/kuliah, 'Harian Seimbang' untuk kerja & coding, atau 'Performa / Gaming' saat main game & edit video.",
+                "Baru pertama kali pakai? Klik tombol ini agar ATunnerCode otomatis mengatur mode Seimbang, Auto-Clean RAM aman SSD, pengingat baterai 25%–80%, dan Screen Time lokal.",
+                "Laptop mulai patah-patah karena banyak tab? Klik 'Bersihkan RAM' kapan saja untuk membuang sampah memori tanpa menutup kerjaan yang sedang terbuka.",
+                "Buka menu Perisai (Kesehatan) untuk cek apakah laptop waktunya bersih debu/repasta, atau buka menu Grafik (Activity & AI) agar Gemini AI pilihkan mode terbaik!"
+            };
+
+            FrameworkElement[] targets = new FrameworkElement[]
+            {
+                _tourCpuCard,
+                _tourModeGrid,
+                _tourBtnAutoSetup,
+                _tourBtnTopClean,
+                _navItems.Count > 5 ? (FrameworkElement)_navItems[5] : _tourBtnTopClean
+            };
+
+            _txtTourStep.Text = string.Format("PANDUAN PEMULA • {0} / 5", step + 1);
+            _txtTourTitle.Text = titles[step];
+            _txtTourBody.Text = bodies[step];
+            _btnTourPrev.Visibility = step > 0 ? Visibility.Visible : Visibility.Collapsed;
+            _btnTourNext.Content = step == 4 ? "Selesai" : "Lanjut";
+
+            FrameworkElement target = targets[step];
+            double w = _windowLayerHost.ActualWidth;
+            double h = _windowLayerHost.ActualHeight;
+
+            Rect hole = new Rect(w / 2 - 150, h / 2 - 60, 300, 120);
+            if (target != null && target.IsVisible && target.ActualWidth > 0 && target.ActualHeight > 0)
+            {
+                Point pt = target.TransformToVisual(_windowLayerHost).Transform(new Point(0, 0));
+                double pad = 6;
+                hole = new Rect(
+                    Math.Max(4, pt.X - pad),
+                    Math.Max(4, pt.Y - pad),
+                    Math.Min(w - 8, target.ActualWidth + pad * 2),
+                    Math.Min(h - 8, target.ActualHeight + pad * 2));
+            }
+
+            var fullRect = new RectangleGeometry(new Rect(0, 0, w, h));
+            var holeRect = new RectangleGeometry(hole, 10, 10);
+            _tourBackdrop.Data = new CombinedGeometry(GeometryCombineMode.Exclude, fullRect, holeRect);
+
+            _tourHighlightRing.Width = hole.Width;
+            _tourHighlightRing.Height = hole.Height;
+            Canvas.SetLeft(_tourHighlightRing, hole.Left);
+            Canvas.SetTop(_tourHighlightRing, hole.Top);
+
+            _tourCard.Measure(new Size(370, 400));
+            double cardW = 370;
+            double cardH = _tourCard.DesiredSize.Height > 0 ? _tourCard.DesiredSize.Height : 185;
+
+            double cardLeft = hole.Left;
+            if (cardLeft + cardW > w - 20) cardLeft = w - cardW - 20;
+            if (cardLeft < 20) cardLeft = 20;
+
+            double cardTop = hole.Bottom + 14;
+            if (cardTop + cardH > h - 20)
+                cardTop = Math.Max(20, hole.Top - cardH - 14);
+
+            Canvas.SetLeft(_tourCard, cardLeft);
+            Canvas.SetTop(_tourCard, cardTop);
+        }
+
+        private void FinishTour()
+        {
+            _tourOverlay.Visibility = Visibility.Collapsed;
+            if (!_settings.HasCompletedTour)
+            {
+                _settings.HasCompletedTour = true;
+                _settings.Save();
+            }
+            Log("Panduan pemula selesai. Klik '? Panduan' di bar atas kapan saja untuk mengulang.");
+        }
+
+        private void RunSafeAutoSetup()
+        {
+            _settings.AutoCleanEnabled = true;
+            _settings.AutoCleanIntervalMinutes = 5;
+            _settings.AutoCleanThresholdPercent = 75;
+            _settings.SafeAutoCleanSsdMode = true;
+            _settings.NotifyOnAutoClean = true;
+            _settings.NotifyOnManualClean = true;
+            _settings.UseModernToast = true;
+            _settings.UseTrayBalloon = false;
+            _settings.AutoSwitchOnBattery = true;
+            _settings.BatteryCareAlertEnabled = true;
+            _settings.BatteryCareStartPct = 25;
+            _settings.BatteryCareStopPct = 80;
+            _settings.ScreenTimeEnabled = true;
+            _settings.Save();
+
+            LoadSettingsToUi();
+            ApplyPowerProfileAsync(T480sProfile.BalancedDaily);
+
+            string summary = "Mode Harian Seimbang + Auto-Clean RAM aman SSD (75%) + Battery Care 25%–80% + Screen Time lokal diaktifkan.";
+            Log("[Auto-Setup Aman] " + summary);
+            ShowToastNotification("ATunnerCode • Auto-Setup Aman Selesai", "Laptop Siap untuk Kerja & Gaming Ringan", summary, ModernTheme.AccentGreen);
         }
 
         private void Log(string message)

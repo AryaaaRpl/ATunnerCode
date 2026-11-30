@@ -47,6 +47,7 @@ namespace T480sTuner.Core
         public string EncryptedGeminiApiKey { get; set; }
         public bool CheckUpdatesOnStartup { get; set; }
         public string LastUpdateCheckUtc { get; set; }
+        public bool HasCompletedTour { get; set; }
         public Dictionary<string, PresetOverride> CustomPresets { get; set; }
         public bool MinimizeToTray { get; set; }
 
@@ -67,6 +68,7 @@ namespace T480sTuner.Core
             EncryptedGeminiApiKey = "";
             CheckUpdatesOnStartup = true;
             LastUpdateCheckUtc = "";
+            HasCompletedTour = false;
             SelectedMemoryAreas = (int)(
                 MemoryArea.WorkingSet |
                 MemoryArea.StandbyList |
