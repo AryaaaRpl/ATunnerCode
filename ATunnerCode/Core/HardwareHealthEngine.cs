@@ -33,7 +33,13 @@ namespace T480sTuner.Core
         // Thermal & Throttling
         public int ThrottleEvents7Days { get; set; }
         public double? AcpiTempC { get; set; }
+        public double? IdleAvgTempC { get; set; }
+        public double? PeakTempC { get; set; }
         public int ContextThrottleCount { get; set; }
+        public int HighTempStressCount { get; set; }
+        public string ThermalStatusLevel { get; set; }
+        public string ThermalStatusLabel { get; set; }
+        public string RepasteChecklist { get; set; }
 
         // OS Hygiene
         public double UptimeDays { get; set; }
@@ -54,10 +60,46 @@ namespace T480sTuner.Core
     public class HardwareHealthEngine
     {
         private int _consecutiveThrottleSamples = 0;
+        private int _consecutiveHotSamples = 0;
+        private double _idleTempSum = 0;
+        private int _idleTempCount = 0;
+        private double? _peakTempC = null;
         public int ContextThrottleCount { get; private set; }
+        public int HighTempStressCount { get; private set; }
 
         public void RecordCpuSample(bool isOnAc, T480sProfile? activeMode, double cpuLoadPct, double currentGhz)
         {
+            RecordCpuSample(isOnAc, activeMode, cpuLoadPct, currentGhz, null);
+        }
+
+        public void RecordCpuSample(bool isOnAc, T480sProfile? activeMode, double cpuLoadPct, double currentGhz, double? tempC)
+        {
+            if (tempC.HasValue && tempC.Value > 15.0 && tempC.Value < 115.0)
+            {
+                if (!_peakTempC.HasValue || tempC.Value > _peakTempC.Value)
+                    _peakTempC = tempC.Value;
+
+                if (cpuLoadPct < 18.0)
+                {
+                    _idleTempSum += tempC.Value;
+                    _idleTempCount++;
+                }
+
+                if (isOnAc && activeMode != T480sProfile.BatteryEco && tempC.Value >= 88.0)
+                {
+                    _consecutiveHotSamples++;
+                    if (_consecutiveHotSamples == 5)
+                    {
+                        HighTempStressCount++;
+                        _consecutiveHotSamples = 0;
+                    }
+                }
+                else
+                {
+                    _consecutiveHotSamples = 0;
+                }
+            }
+
             // Context-aware guard: never false-alarm on Battery Eco or DC battery
             if (!isOnAc || activeMode == T480sProfile.BatteryEco)
             {
@@ -85,7 +127,13 @@ namespace T480sTuner.Core
             var r = new HealthReport
             {
                 Score = 100,
-                ContextThrottleCount = ContextThrottleCount
+                ContextThrottleCount = ContextThrottleCount,
+                HighTempStressCount = HighTempStressCount,
+                IdleAvgTempC = _idleTempCount > 0 ? (double?)(_idleTempSum / _idleTempCount) : null,
+                PeakTempC = _peakTempC,
+                ThermalStatusLevel = "OPTIMAL",
+                ThermalStatusLabel = "OPTIMAL — Pendingin Sehat",
+                RepasteChecklist = ""
             };
 
             ReadBatteryReport(r);
@@ -305,10 +353,38 @@ namespace T480sTuner.Core
             if (r.SystemDriveFreePct > 0 && r.SystemDriveFreePct < 15) { score -= 18; r.Recommendations.Add(string.Format("Ruang kosong SSD C: tersisa {0:0.0}% ({1:0.0} GB). Sisakan minimal 15% agar SSD awet & cepat.", r.SystemDriveFreePct, r.SystemDriveFreeGb)); }
             if (r.SsdSmartSupported && r.SsdTempC > 65) { score -= 12; r.Recommendations.Add(string.Format("Suhu SSD tinggi ({0}°C). Pastikan aliran udara bawah laptop tidak tertutup.", r.SsdTempC)); }
 
-            if (r.ThrottleEvents7Days >= 10 || r.ContextThrottleCount >= 3)
+            bool highIdle = r.IdleAvgTempC.HasValue && r.IdleAvgTempC.Value >= 65.0;
+            bool warmIdle = r.IdleAvgTempC.HasValue && r.IdleAvgTempC.Value >= 56.0;
+            bool severeThrottle = r.ThrottleEvents7Days >= 10 || r.ContextThrottleCount >= 3 || r.HighTempStressCount >= 2;
+            bool mildThrottle = r.ThrottleEvents7Days >= 4 || r.ContextThrottleCount >= 1 || r.HighTempStressCount >= 1;
+
+            if (highIdle || severeThrottle)
             {
                 score -= 20;
-                r.Recommendations.Add(string.Format("Terdeteksi {0}x event throttling 7 hari terakhir ({1}x saat beban AC). Periksa debu kipas/heatsink atau pertimbangkan repaste.", r.ThrottleEvents7Days, r.ContextThrottleCount));
+                r.ThermalStatusLevel = "REPASTA";
+                r.ThermalStatusLabel = "DISARANKAN BERSIH DEBU / REPASTA";
+                r.RepasteChecklist = "Langkah: 1) Bersihkan debu kipas & sirip heatsink, 2) Ganti thermal paste (disarankan PTM7950 / pasta non-konduktif), 3) Pastikan ventilasi bawah tidak tertutup.";
+                r.Recommendations.Add(string.Format(
+                    "Indikasi termal berat: Event ID 37={0}x (7 hari), AC Throttle={1}x, Stress >=88°C={2}x{3}. {4}",
+                    r.ThrottleEvents7Days, r.ContextThrottleCount, r.HighTempStressCount,
+                    r.IdleAvgTempC.HasValue ? string.Format(", Suhu Idle={0:0.0}°C", r.IdleAvgTempC.Value) : "",
+                    r.RepasteChecklist));
+            }
+            else if (warmIdle || mildThrottle)
+            {
+                score -= 8;
+                r.ThermalStatusLevel = "HANGAT";
+                r.ThermalStatusLabel = "HANGAT — Cek Aliran Udara / Kipas";
+                r.RepasteChecklist = "Tips: Gunakan laptop di permukaan keras/datar, jangan tutup lubang hisap udara bawah.";
+                r.Recommendations.Add(string.Format(
+                    "Pendingin mulai hangat (Event ID 37={0}x{1}). Pastikan ventilasi bawah lancar.",
+                    r.ThrottleEvents7Days,
+                    r.IdleAvgTempC.HasValue ? string.Format(", Suhu Idle={0:0.0}°C", r.IdleAvgTempC.Value) : ""));
+            }
+            else
+            {
+                r.ThermalStatusLevel = "OPTIMAL";
+                r.ThermalStatusLabel = "OPTIMAL — Pendingin Sehat";
             }
 
             if (r.UptimeDays >= 7.0) { score -= 8; r.Recommendations.Add(string.Format("Uptime Windows {0:0.0} hari tanpa restart penuh. Disarankan Restart untuk menyegarkan kernel.", r.UptimeDays)); }

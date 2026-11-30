@@ -148,6 +148,8 @@ namespace T480sTuner.UI
         private TextBlock _txtBattHealth;
         private TextBlock _txtSsdHealth;
         private TextBlock _txtThermalHealth;
+        private Border _thermalStatusPill;
+        private TextBlock _txtThermalStatusBadge;
         private TextBlock _txtOsHealth;
         private StackPanel _serviceAuditPanel;
         private Border _battThreshCard;
@@ -2039,7 +2041,27 @@ namespace T480sTuner.UI
 
             _txtThermalHealth = new TextBlock { Text = "Memuat...", FontSize = 11.8, Foreground = ModernTheme.TextSecondary, TextWrapping = TextWrapping.Wrap, LineHeight = 18 };
             ModernTheme.SetTabular(_txtThermalHealth);
-            grid.Children.Add(CreateHealthCard("Termal, CPU & Throttling", UiIcons.Cpu, ModernTheme.AccentAmber, _txtThermalHealth, new Thickness(6, 0, 0, 0)));
+            var thermalCard = CreateHealthCard("Termal, CPU & Throttling", UiIcons.Cpu, ModernTheme.AccentAmber, _txtThermalHealth, new Thickness(6, 0, 0, 0));
+            _txtThermalStatusBadge = new TextBlock
+            {
+                Text = "MEMERIKSA...",
+                FontSize = 10.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = ModernTheme.AccentGreen,
+                TextWrapping = TextWrapping.Wrap
+            };
+            _thermalStatusPill = new Border
+            {
+                Background = ModernTheme.BgInput,
+                BorderBrush = ModernTheme.AccentGreen,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(9, 5, 9, 5),
+                Margin = new Thickness(0, 8, 0, 0),
+                Child = _txtThermalStatusBadge
+            };
+            ((StackPanel)thermalCard.Child).Children.Add(_thermalStatusPill);
+            grid.Children.Add(thermalCard);
 
             stack.Children.Add(grid);
 
@@ -2702,10 +2724,25 @@ namespace T480sTuner.UI
                     _txtSsdHealth.Text = string.Format("Drive Sistem: {0:0.0} GB bebas / {1:0.0} GB ({2:0.0}%)\n{3}",
                         rep.SystemDriveFreeGb, rep.SystemDriveTotalGb, rep.SystemDriveFreePct, smartLine);
 
-                    string acpiLine = rep.AcpiTempC.HasValue ? string.Format("{0:0.0}°C (ACPI)", rep.AcpiTempC.Value) : "Tidak diekspos BIOS";
-                    string tsStatus = _throttleStop.IsAvailable ? "Terdeteksi & Siap" : "Belum tersedia";
-                    _txtThermalHealth.Text = string.Format("Suhu ACPI: {0}\nEvent ID 37 (7 hari): {1}x\nThrottling AC (sesi ini): {2}x\nThrottleStop: {3}\nCPU Max Spec: {4:0.0} GHz ({5}W)\n(Per-core temp/VID butuh Ring-0)",
-                        acpiLine, rep.ThrottleEvents7Days, rep.ContextThrottleCount, tsStatus, _hardware.MaxTurboGhz, _hardware.BaselineTdpWatts);
+                    double? liveTemp = _cpuTempHistory.Count > 0 && _cpuTempHistory[_cpuTempHistory.Count - 1] > 0
+                        ? (double?)_cpuTempHistory[_cpuTempHistory.Count - 1]
+                        : rep.AcpiTempC;
+                    string acpiLine = liveTemp.HasValue ? string.Format("{0:0.0}°C", liveTemp.Value) : "Tidak diekspos BIOS";
+                    string idleLine = rep.IdleAvgTempC.HasValue ? string.Format("{0:0.0}°C", rep.IdleAvgTempC.Value) : "--";
+                    string peakLine = rep.PeakTempC.HasValue ? string.Format("{0:0.0}°C", rep.PeakTempC.Value) : "--";
+                    string tsStatus = _throttleStop.IsAvailable ? "Terhubung (Intel Tier-2)" : "Tier-1 Universal (Windows)";
+                    _txtThermalHealth.Text = string.Format("Suhu Live: {0}  •  Idle: {1}  •  Peak: {2}\nEvent ID 37 (7 hari): {3}x  •  AC Throttle: {4}x\nStress >=88°C: {5}x  •  Power: {6}\nCPU Max Spec: {7:0.0} GHz ({8}W)",
+                        acpiLine, idleLine, peakLine, rep.ThrottleEvents7Days, rep.ContextThrottleCount,
+                        rep.HighTempStressCount, tsStatus, _hardware.MaxTurboGhz, _hardware.BaselineTdpWatts);
+
+                    SolidColorBrush tBrush = rep.ThermalStatusLevel == "REPASTA"
+                        ? ModernTheme.AccentRed
+                        : (rep.ThermalStatusLevel == "HANGAT" ? ModernTheme.AccentAmber : ModernTheme.AccentGreen);
+                    _thermalStatusPill.BorderBrush = tBrush;
+                    _txtThermalStatusBadge.Foreground = tBrush;
+                    _txtThermalStatusBadge.Text = string.IsNullOrEmpty(rep.RepasteChecklist)
+                        ? rep.ThermalStatusLabel
+                        : string.Format("{0}\n{1}", rep.ThermalStatusLabel, rep.RepasteChecklist);
 
                     _txtOsHealth.Text = string.Format("Uptime Windows: {0:0.0} hari\nSampah Temp: {1:0.0} MB\nPending Reboot: {2}",
                         rep.UptimeDays, rep.TempJunkMb, rep.RebootRequired ? "Ya (Perlu Restart)" : "Tidak");
@@ -3114,7 +3151,7 @@ namespace T480sTuner.UI
             var cpu = _cpuMonitor.Sample();
             _latestCpuGhz = cpu.CurrentGhz;
             _latestCpuLoad = cpu.LoadPercent;
-            _healthEngine.RecordCpuSample(cpu.IsOnAc, _activeProfile, cpu.LoadPercent, cpu.CurrentGhz);
+            _healthEngine.RecordCpuSample(cpu.IsOnAc, _activeProfile, cpu.LoadPercent, cpu.CurrentGhz, cpu.TempCelsius);
 
             // AC <-> DC Auto-Switch for Battery Longevity
             if (_prevIsOnAc.HasValue && _prevIsOnAc.Value != cpu.IsOnAc && _chkAutoSwitchBattery != null && _chkAutoSwitchBattery.IsChecked == true && !_isBusy)

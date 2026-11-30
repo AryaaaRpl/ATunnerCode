@@ -139,7 +139,7 @@ namespace T480sTuner.Core
             }
             catch { }
 
-            // 5. Non-blocking ACPI Thermal Zone Temperature (every 2s)
+            // 5. Non-blocking 2-Layer Thermal Zone Temperature (every 2s)
             if ((DateTime.Now - _lastTempCheck).TotalSeconds >= 2.0 && Interlocked.Exchange(ref _tempQueryRunning, 1) == 0)
             {
                 _lastTempCheck = DateTime.Now;
@@ -148,19 +148,46 @@ namespace T480sTuner.Core
                     try
                     {
                         double? maxTemp = null;
-                        using (var searcher = new ManagementObjectSearcher(@"root\WMI", "SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature"))
+                        try
                         {
-                            foreach (ManagementObject obj in searcher.Get())
+                            using (var searcher = new ManagementObjectSearcher(@"root\WMI", "SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature"))
                             {
-                                double dk = Convert.ToDouble(obj["CurrentTemperature"]);
-                                double c = (dk / 10.0) - 273.15;
-                                if (c > 15.0 && c < 115.0)
+                                foreach (ManagementObject obj in searcher.Get())
                                 {
-                                    if (!maxTemp.HasValue || c > maxTemp.Value)
-                                        maxTemp = c;
+                                    double dk = Convert.ToDouble(obj["CurrentTemperature"]);
+                                    double c = (dk / 10.0) - 273.15;
+                                    if (c > 15.0 && c < 115.0)
+                                    {
+                                        if (!maxTemp.HasValue || c > maxTemp.Value)
+                                            maxTemp = c;
+                                    }
                                 }
                             }
                         }
+                        catch { }
+
+                        // Layer 2 Fallback: Win32_PerfFormattedData_Counters_ThermalZoneInformation
+                        if (!maxTemp.HasValue)
+                        {
+                            try
+                            {
+                                using (var searcher = new ManagementObjectSearcher(@"root\CIMV2", "SELECT Temperature FROM Win32_PerfFormattedData_Counters_ThermalZoneInformation"))
+                                {
+                                    foreach (ManagementObject obj in searcher.Get())
+                                    {
+                                        double k = Convert.ToDouble(obj["Temperature"]);
+                                        double c = k > 2000 ? (k / 10.0) - 273.15 : k - 273.15;
+                                        if (c > 15.0 && c < 115.0)
+                                        {
+                                            if (!maxTemp.HasValue || c > maxTemp.Value)
+                                                maxTemp = c;
+                                        }
+                                    }
+                                }
+                            }
+                            catch { }
+                        }
+
                         if (maxTemp.HasValue)
                             _cachedTempC = maxTemp.Value;
                     }
