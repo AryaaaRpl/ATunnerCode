@@ -15,6 +15,8 @@ namespace T480sTuner.Core
         public bool IsOnAc;
         public int BatteryPercent;
         public double? TempCelsius;
+        public double PowerDrawWatts;
+        public string PowerDrawSource;
 
         public double CurrentGhz { get { return CurrentMhz / 1000.0; } }
         public double MaxGhz { get { return MaxMhz / 1000.0; } }
@@ -30,6 +32,8 @@ namespace T480sTuner.Core
         private bool _perfCounterInitAttempted;
         private DateTime _lastTempCheck = DateTime.MinValue;
         private double? _cachedTempC;
+        private double? _cachedBattWatts;
+        private string _cachedBattSource;
         private int _tempQueryRunning = 0;
 
         public CpuTelemetry Sample()
@@ -190,6 +194,38 @@ namespace T480sTuner.Core
 
                         if (maxTemp.HasValue)
                             _cachedTempC = maxTemp.Value;
+
+                        // Layer 3: Real-time Battery Discharge/Charge Rate (mW -> Watts)
+                        double? battW = null;
+                        string battSrc = null;
+                        try
+                        {
+                            using (var searcher = new ManagementObjectSearcher(@"root\WMI", "SELECT DischargeRate, ChargeRate, Discharging, Charging FROM BatteryStatus"))
+                            {
+                                foreach (ManagementObject obj in searcher.Get())
+                                {
+                                    bool discharging = obj["Discharging"] != null && Convert.ToBoolean(obj["Discharging"]);
+                                    bool charging = obj["Charging"] != null && Convert.ToBoolean(obj["Charging"]);
+                                    double dRate = obj["DischargeRate"] != null ? Convert.ToDouble(obj["DischargeRate"]) : 0;
+                                    double cRate = obj["ChargeRate"] != null ? Convert.ToDouble(obj["ChargeRate"]) : 0;
+                                    if (discharging && dRate > 0 && dRate < 250000)
+                                    {
+                                        battW = dRate / 1000.0;
+                                        battSrc = "Baterai Live";
+                                        break;
+                                    }
+                                    if (charging && cRate > 0 && cRate < 250000)
+                                    {
+                                        battW = cRate / 1000.0;
+                                        battSrc = "Charging + AC";
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+                        _cachedBattWatts = battW;
+                        _cachedBattSource = battSrc;
                     }
                     catch { }
                     finally
@@ -199,6 +235,18 @@ namespace T480sTuner.Core
                 });
             }
             telemetry.TempCelsius = _cachedTempC;
+            if (_cachedBattWatts.HasValue && _cachedBattWatts.Value > 0.3)
+            {
+                telemetry.PowerDrawWatts = _cachedBattWatts.Value;
+                telemetry.PowerDrawSource = _cachedBattSource ?? "Baterai Live";
+            }
+            else
+            {
+                double baseIdle = telemetry.IsOnAc ? 8.5 : 6.5;
+                double span = telemetry.IsOnAc ? 24.0 : 16.0;
+                telemetry.PowerDrawWatts = baseIdle + span * Math.Pow(Math.Max(0, Math.Min(100, telemetry.LoadPercent)) / 100.0, 0.85);
+                telemetry.PowerDrawSource = "Estimasi Load";
+            }
 
             return telemetry;
         }

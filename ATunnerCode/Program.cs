@@ -1,4 +1,4 @@
-using System;
+
 using System.Threading;
 using System.Windows;
 using T480sTuner.Core;
@@ -28,6 +28,8 @@ namespace T480sTuner
                     Console.WriteLine("CPU: {0} ({1}C/{2}T) | Live: {3:0.00} GHz ({4:0}% load)",
                         hw.CpuName, hw.PhysicalCores, hw.LogicalProcessors, cpu.CurrentGhz, cpu.LoadPercent);
                     Console.WriteLine("GPU: {0}", hw.GpuSummary);
+                    Console.WriteLine("PowerDraw: {0:0.1} W ({1}) | Source: {2} ({3}%)",
+                        cpu.PowerDrawWatts, cpu.PowerDrawSource, cpu.IsOnAc ? "AC" : "Battery", cpu.BatteryPercent);
                     Console.WriteLine("DetectedPowerMode: {0} ({1})", live.DetectedModeLabel, live.SummaryDetail);
                     Console.WriteLine("RAM: {0:0.00}/{1:0.00} GB ({2}%, {3} MHz)", snap.UsedGB, snap.TotalGB, snap.LoadPercent, hw.RamSpeedMhz);
                     return 0;

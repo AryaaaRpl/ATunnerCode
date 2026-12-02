@@ -150,5 +150,58 @@ namespace T480sTuner.Core
                 p.WaitForExit(4000);
             }
         }
+
+        private const string AutoStartTaskName = "ATunnerCode_AutoStart";
+
+        public static bool IsAutoStartEnabled()
+        {
+            try
+            {
+                var psi = new ProcessStartInfo("schtasks.exe", string.Format("/Query /TN \"{0}\"", AutoStartTaskName))
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                using (var p = Process.Start(psi))
+                {
+                    p.WaitForExit(3000);
+                    return p.ExitCode == 0;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static string SetAutoStart(bool enable)
+        {
+            try
+            {
+                if (enable)
+                {
+                    string exePath = Process.GetCurrentProcess().MainModule.FileName;
+                    string args = string.Format("/Create /TN \"{0}\" /TR \"\\\"{1}\\\"\" /SC ONLOGON /RL HIGHEST /F",
+                        AutoStartTaskName, exePath);
+                    RunProcess("schtasks.exe", args);
+                    return IsAutoStartEnabled()
+                        ? "Auto-Run on Startup diaktifkan (Task Scheduler / Highest Privileges)."
+                        : "Gagal mengaktifkan Auto-Run on Startup.";
+                }
+                else
+                {
+                    RunProcess("schtasks.exe", string.Format("/Delete /TN \"{0}\" /F", AutoStartTaskName));
+                    return !IsAutoStartEnabled()
+                        ? "Auto-Run on Startup dinonaktifkan."
+                        : "Gagal menghapus jadwal Auto-Run on Startup.";
+                }
+            }
+            catch (Exception ex)
+            {
+                return "Auto-Run on Startup error: " + ex.Message;
+            }
+        }
     }
 }

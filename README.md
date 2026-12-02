@@ -66,6 +66,11 @@ Untuk rancangan jangka panjang menuju *Universal Open-Source Laptop Tuner + AI A
 
 ## Cara Build dari Source
 
+> [!NOTE]
+> File binary hasil kompilasi (`ATunnerCode.exe` dan `ATunnerCode.app`) tidak disertakan di repository Git. Setelah `git clone` atau `git pull`, **jalankan skrip build terlebih dahulu** sesuai sistem operasi Anda untuk menghasilkan aplikasi versi terbaru (atau unduh rilisan siap pakai di halaman **GitHub Releases**).
+
+### Windows (`.NET Framework 4.0+`)
+
 Membutuhkan Windows dengan **.NET Framework 4.0+ (`csc.exe` x64)** — tanpa perlu instalasi SDK tambahan:
 
 ```bat
@@ -80,10 +85,19 @@ cd ATunnerCode
 build.bat ..\ATunnerCode_Updated.exe
 ```
 
+### macOS (`Sequoia / Ventura+` • SwiftUI Native)
+
+Membutuhkan **macOS 13+** dengan Xcode Command Line Tools (`swift`) — tanpa perlu instalasi `.NET SDK`:
+
+```bash
+./ATunnerCode-macOS/build_macos.sh
+open ATunnerCode.app
+```
+
 ### Argumen CLI Opsional
 
-- `ATunnerCode.exe --self-test` — Menampilkan hasil deteksi hardware, power scheme aktif, dan status RAM.
-- `ATunnerCode.exe --clean` — Menjalankan pembersihan RAM cepat via CLI.
+- `ATunnerCode.exe --self-test` (atau `ATunnerCode.app/Contents/MacOS/ATunnerCode --self-test`) — Menampilkan hasil deteksi hardware, konsumsi daya (Watt), power mode aktif, dan status RAM.
+- `ATunnerCode.exe --clean` (atau `ATunnerCode.app/Contents/MacOS/ATunnerCode --clean`) — Menjalankan pembersihan cache RAM cepat via CLI.
 
 ---
 

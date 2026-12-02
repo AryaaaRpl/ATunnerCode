@@ -139,6 +139,7 @@ namespace T480sTuner.UI
         private CheckBox _chkTelemetry;
         private CheckBox _chkSysMain;
         private CheckBox _chkPowerThrottling;
+        private CheckBox _chkAutoStartWindows;
         private CheckBox _chkTcpNagle;
         private CheckBox _chkGameMode;
 
@@ -1933,6 +1934,18 @@ namespace T480sTuner.UI
                 true);
             _chkGameMode.IsChecked = true;
 
+            _chkAutoStartWindows = CreateToggleRow(st,
+                "Auto-Run on Startup (Jalankan Saat Windows Menyala)",
+                "Mendaftarkan ATunnerCode ke Windows Task Scheduler (/RL HIGHEST) agar otomatis berjalan saat login tanpa terblokir UAC.",
+                true);
+            _chkAutoStartWindows.IsChecked = SystemTweaks.IsAutoStartEnabled();
+            _chkAutoStartWindows.Click += delegate
+            {
+                bool want = _chkAutoStartWindows.IsChecked == true;
+                string msg = SystemTweaks.SetAutoStart(want);
+                Log(msg);
+            };
+
             var btnRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 14, 0, 0) };
             var btnApply = CreateButton("Terapkan Optimasi Terpilih", ModernTheme.AccentRed, ModernTheme.AccentRed);
             btnApply.Click += delegate
@@ -3269,8 +3282,8 @@ namespace T480sTuner.UI
             if (_cpuTempHistory.Count > MaxCpuSamples) _cpuTempHistory.RemoveAt(0);
 
             string tempTxt = cpu.TempCelsius.HasValue ? string.Format("{0:0.0}°C", cpu.TempCelsius.Value) : "--°C";
-            _txtCpuLiveStats.Text = string.Format("Frekuensi: {0:0.00} GHz  •  Load: {1:0}%  •  Suhu: {2}  •  Daya: {3} ({4}%)",
-                cpu.CurrentGhz, cpu.LoadPercent, tempTxt, cpu.IsOnAc ? "AC" : "Baterai", cpu.BatteryPercent);
+            _txtCpuLiveStats.Text = string.Format("Frekuensi: {0:0.00} GHz  •  Load: {1:0}%  •  Suhu: {2}  •  Daya: {3:0.1}W ({4})  •  {5} ({6}%)",
+                cpu.CurrentGhz, cpu.LoadPercent, tempTxt, cpu.PowerDrawWatts, cpu.PowerDrawSource, cpu.IsOnAc ? "AC" : "Baterai", cpu.BatteryPercent);
 
             if (_activeProfile.HasValue && _modeMeasuredLabels.ContainsKey(_activeProfile.Value))
             {
