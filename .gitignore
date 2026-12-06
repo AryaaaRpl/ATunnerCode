@@ -15,4 +15,5 @@ ATunnerCode.app/
 .gemini/
 .impeccable/
 # Playwright CLI output (may contain credentials)
-.playwright-cli/
+.agents/skills/playwright-cli/
+.vscode/
