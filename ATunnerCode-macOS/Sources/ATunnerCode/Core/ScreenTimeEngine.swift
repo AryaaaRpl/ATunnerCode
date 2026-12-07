@@ -35,12 +35,79 @@ final class ScreenTimeEngine: ObservableObject {
     private var timer: Timer?
     private var isAcPowerProvider: (() -> Bool)?
 
-    private static var storageURL: URL {
+    private let generationLock = NSLock()
+    private let persistenceQueue = DispatchQueue(label: "com.atunnercode.screentime.persistence", qos: .utility)
+    private var currentGeneration: UInt64 = 0
+    private var persistedGeneration: UInt64 = 0
+    private var enqueuedGeneration: UInt64 = 0
+    private var lastFlushAttemptUptime: TimeInterval?
+
+    private let storageURL: URL
+    private let flushInterval: TimeInterval
+    private let shutdownFlushTimeout: TimeInterval
+    private let uptimeProvider: () -> TimeInterval
+    private let dateProvider: () -> Date
+    private let idleSecondsProvider: () -> TimeInterval
+    private let frontmostAppProvider: () -> (name: String, bundleId: String)?
+    private let dataWriter: (Data, URL) -> Bool
+
+    var isDirty: Bool {
+        generationLock.lock()
+        defer { generationLock.unlock() }
+        return currentGeneration != persistedGeneration
+    }
+
+    var currentSnapshotGeneration: UInt64 {
+        generationLock.lock()
+        defer { generationLock.unlock() }
+        return currentGeneration
+    }
+
+    var persistedSnapshotGeneration: UInt64 {
+        generationLock.lock()
+        defer { generationLock.unlock() }
+        return persistedGeneration
+    }
+
+    private static var defaultStorageURL: URL {
         AppSettingsStore.appSupportDir.appendingPathComponent("screentime.json")
     }
 
-    private init() {
-        let key = Self.todayKey()
+    init(
+        storageURL: URL? = nil,
+        flushInterval: TimeInterval = 45.0,
+        shutdownFlushTimeout: TimeInterval = 0.5,
+        uptimeProvider: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        dateProvider: @escaping () -> Date = { Date() },
+        idleSecondsProvider: @escaping () -> TimeInterval = {
+            CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0) ?? .null)
+        },
+        frontmostAppProvider: @escaping () -> (name: String, bundleId: String)? = {
+            guard let front = NSWorkspace.shared.frontmostApplication else { return nil }
+            let name = front.localizedName ?? front.bundleIdentifier ?? "Unknown App"
+            return (name, front.bundleIdentifier ?? "")
+        },
+        dataWriter: ((Data, URL) -> Bool)? = nil
+    ) {
+        let resolvedURL = storageURL ?? Self.defaultStorageURL
+        self.storageURL = resolvedURL
+        self.flushInterval = max(0, flushInterval)
+        self.shutdownFlushTimeout = max(0.05, shutdownFlushTimeout)
+        self.uptimeProvider = uptimeProvider
+        self.dateProvider = dateProvider
+        self.idleSecondsProvider = idleSecondsProvider
+        self.frontmostAppProvider = frontmostAppProvider
+        self.dataWriter = dataWriter ?? { data, url in
+            do {
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: url, options: .atomic)
+                return true
+            } catch {
+                return false
+            }
+        }
+
+        let key = Self.dateKey(for: dateProvider())
         self.today = DailyScreenTime(
             dateKey: key,
             totalActiveSeconds: 0,
@@ -49,6 +116,7 @@ final class ScreenTimeEngine: ObservableObject {
             categorySeconds: [:],
             apps: [:]
         )
+        self.lastFlushAttemptUptime = uptimeProvider()
         load()
     }
 
@@ -61,18 +129,70 @@ final class ScreenTimeEngine: ObservableObject {
     }
 
     func stop() {
-        timer?.invalidate()
-        timer = nil
-        save()
+        _ = stopAndFlush()
     }
 
-    private func sampleTick() {
-        let key = Self.todayKey()
-        if today.dateKey != key {
+    @discardableResult
+    func stopAndFlush(timeout: TimeInterval? = nil) -> Bool {
+        timer?.invalidate()
+        timer = nil
+
+        generationLock.lock()
+        guard currentGeneration != persistedGeneration else {
+            generationLock.unlock()
+            return true
+        }
+        let targetGen = currentGeneration
+        if targetGen > enqueuedGeneration {
+            enqueuedGeneration = targetGen
+        }
+        lastFlushAttemptUptime = uptimeProvider()
+        generationLock.unlock()
+
+        let snapshot = buildSnapshotArray()
+        let url = storageURL
+        let writer = dataWriter
+        let done = DispatchSemaphore(value: 0)
+        let resultLock = NSLock()
+        var writeSucceeded = false
+
+        persistenceQueue.async { [weak self] in
+            let ok = Self.encodeAndWrite(snapshot: snapshot, to: url, writer: writer)
+            if let self = self {
+                self.generationLock.lock()
+                if ok {
+                    if targetGen > self.persistedGeneration {
+                        self.persistedGeneration = targetGen
+                    }
+                } else if self.enqueuedGeneration == targetGen {
+                    self.enqueuedGeneration = self.persistedGeneration
+                }
+                self.generationLock.unlock()
+            }
+            resultLock.lock()
+            writeSucceeded = ok
+            resultLock.unlock()
+            done.signal()
+        }
+
+        let waitTimeout = timeout ?? shutdownFlushTimeout
+        guard done.wait(timeout: .now() + max(0.01, waitTimeout)) == .success else {
+            return false
+        }
+        resultLock.lock()
+        let ok = writeSucceeded
+        resultLock.unlock()
+        return ok
+    }
+
+    func sampleTick() {
+        let key = Self.dateKey(for: dateProvider())
+        let rolledOver = (today.dateKey != key)
+        if rolledOver {
             archiveTodayAndReset(newKey: key)
         }
 
-        let idleSeconds = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0) ?? .null)
+        let idleSeconds = idleSecondsProvider()
         let isIdle = idleSeconds >= 90.0
 
         let appName: String
@@ -80,9 +200,9 @@ final class ScreenTimeEngine: ObservableObject {
         if isIdle {
             appName = "Idle"
             category = .idle
-        } else if let front = NSWorkspace.shared.frontmostApplication {
-            appName = front.localizedName ?? front.bundleIdentifier ?? "Unknown App"
-            category = Self.categorize(appName: appName, bundleId: front.bundleIdentifier ?? "")
+        } else if let front = frontmostAppProvider() {
+            appName = front.name
+            category = Self.categorize(appName: appName, bundleId: front.bundleId)
         } else {
             appName = "Finder"
             category = .system
@@ -103,7 +223,66 @@ final class ScreenTimeEngine: ObservableObject {
         entry.seconds += step
         today.apps[appName] = entry
 
-        save()
+        generationLock.lock()
+        currentGeneration &+= 1
+        generationLock.unlock()
+
+        flushIfNeeded(force: rolledOver)
+    }
+
+    func flushIfNeeded(force: Bool = false) {
+        generationLock.lock()
+        guard currentGeneration != persistedGeneration else {
+            generationLock.unlock()
+            return
+        }
+        guard currentGeneration > enqueuedGeneration else {
+            generationLock.unlock()
+            return
+        }
+        let now = uptimeProvider()
+        if !force, let last = lastFlushAttemptUptime, (now - last) < flushInterval {
+            generationLock.unlock()
+            return
+        }
+        lastFlushAttemptUptime = now
+        let targetGen = currentGeneration
+        enqueuedGeneration = targetGen
+        generationLock.unlock()
+
+        let snapshot = buildSnapshotArray()
+        let url = storageURL
+        let writer = dataWriter
+
+        persistenceQueue.async { [weak self] in
+            let ok = Self.encodeAndWrite(snapshot: snapshot, to: url, writer: writer)
+            guard let self = self else { return }
+            self.generationLock.lock()
+            if ok {
+                if targetGen > self.persistedGeneration {
+                    self.persistedGeneration = targetGen
+                }
+            } else if self.enqueuedGeneration == targetGen {
+                self.enqueuedGeneration = self.persistedGeneration
+            }
+            self.generationLock.unlock()
+        }
+    }
+
+    private func buildSnapshotArray() -> [DailyScreenTime] {
+        var all = history7Days.filter { $0.dateKey != today.dateKey }
+        all.append(today)
+        if all.count > 7 {
+            all = Array(all.suffix(7))
+        }
+        return all
+    }
+
+    private static func encodeAndWrite(snapshot: [DailyScreenTime], to url: URL, writer: (Data, URL) -> Bool) -> Bool {
+        guard let data = try? JSONEncoder().encode(snapshot) else {
+            return false
+        }
+        return writer(data, url)
     }
 
     private static func categorize(appName: String, bundleId: String) -> ActivityCategory {
@@ -140,11 +319,11 @@ final class ScreenTimeEngine: ObservableObject {
     }
 
     private func load() {
-        guard let data = try? Data(contentsOf: Self.storageURL),
+        guard let data = try? Data(contentsOf: storageURL),
               let days = try? JSONDecoder().decode([DailyScreenTime].self, from: data) else {
             return
         }
-        let key = Self.todayKey()
+        let key = Self.dateKey(for: dateProvider())
         if let foundToday = days.first(where: { $0.dateKey == key }) {
             self.today = foundToday
             self.history7Days = days.filter { $0.dateKey != key }.suffix(6)
@@ -153,20 +332,9 @@ final class ScreenTimeEngine: ObservableObject {
         }
     }
 
-    private func save() {
-        var all = history7Days.filter { $0.dateKey != today.dateKey }
-        all.append(today)
-        if all.count > 7 {
-            all = Array(all.suffix(7))
-        }
-        if let data = try? JSONEncoder().encode(all) {
-            try? data.write(to: Self.storageURL, options: .atomic)
-        }
-    }
-
-    private static func todayKey() -> String {
+    private static func dateKey(for date: Date) -> String {
         let df = DateFormatter()
         df.dateFormat = "yyyy-MM-dd"
-        return df.string(from: Date())
+        return df.string(from: date)
     }
 }

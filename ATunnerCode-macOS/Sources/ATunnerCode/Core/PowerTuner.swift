@@ -85,7 +85,7 @@ struct RestorePlan: Equatable {
     }
 }
 
-struct LivePowerState {
+struct LivePowerState: Equatable {
     let lowPowerMode: Bool
     let powerNap: Bool
     let tcpKeepAlive: Bool
@@ -93,6 +93,48 @@ struct LivePowerState {
     let caffeinateActive: Bool
     let detectedModeLabel: String
     let summaryDetail: String
+
+    static func buildDisplay(
+        lowPowerMode: Bool,
+        powerNap: Bool,
+        tcpKeepAlive: Bool,
+        proximityWake: Bool,
+        caffeinateActive: Bool,
+        isOnAc: Bool
+    ) -> (label: String, detail: String) {
+        let label: String
+        if lowPowerMode && !powerNap && !tcpKeepAlive && !proximityWake {
+            label = "Ultra Efficient — Sequoia"
+        } else if lowPowerMode {
+            label = "Efficient (Low Power)"
+        } else if caffeinateActive {
+            label = "Performance (Caffeinate)"
+        } else {
+            label = isOnAc ? "Balanced (AC)" : "Balanced (Battery)"
+        }
+        let detail = "LPM: \(lowPowerMode ? "ON" : "OFF") | PowerNap: \(powerNap ? "ON" : "OFF") | TCPWake: \(tcpKeepAlive ? "ON" : "OFF") | Caff: \(caffeinateActive ? "ON" : "OFF")"
+        return (label, detail)
+    }
+
+    func updatingLowPowerMode(_ lpm: Bool, isOnAc: Bool) -> LivePowerState {
+        let disp = Self.buildDisplay(
+            lowPowerMode: lpm,
+            powerNap: powerNap,
+            tcpKeepAlive: tcpKeepAlive,
+            proximityWake: proximityWake,
+            caffeinateActive: caffeinateActive,
+            isOnAc: isOnAc
+        )
+        return LivePowerState(
+            lowPowerMode: lpm,
+            powerNap: powerNap,
+            tcpKeepAlive: tcpKeepAlive,
+            proximityWake: proximityWake,
+            caffeinateActive: caffeinateActive,
+            detectedModeLabel: disp.label,
+            summaryDetail: disp.detail
+        )
+    }
 }
 
 final class PowerTuner {
@@ -264,26 +306,22 @@ final class PowerTuner {
         let proxWake = (activeSection.proximityWake ?? 1) == 1
         let caff = isCaffeinateRunning
 
-        let label: String
-        if lowPower && !powerNap && !tcpKeep && !proxWake {
-            label = "Ultra Efficient — Sequoia"
-        } else if lowPower {
-            label = "Efficient (Low Power)"
-        } else if caff {
-            label = "Performance (Caffeinate)"
-        } else {
-            label = isOnAc ? "Balanced (AC)" : "Balanced (Battery)"
-        }
-
-        let detail = "LPM: \(lowPower ? "ON" : "OFF") | PowerNap: \(powerNap ? "ON" : "OFF") | TCPWake: \(tcpKeep ? "ON" : "OFF") | Caff: \(caff ? "ON" : "OFF")"
+        let disp = LivePowerState.buildDisplay(
+            lowPowerMode: lowPower,
+            powerNap: powerNap,
+            tcpKeepAlive: tcpKeep,
+            proximityWake: proxWake,
+            caffeinateActive: caff,
+            isOnAc: isOnAc
+        )
         return LivePowerState(
             lowPowerMode: lowPower,
             powerNap: powerNap,
             tcpKeepAlive: tcpKeep,
             proximityWake: proxWake,
             caffeinateActive: caff,
-            detectedModeLabel: label,
-            summaryDetail: detail
+            detectedModeLabel: disp.label,
+            summaryDetail: disp.detail
         )
     }
 

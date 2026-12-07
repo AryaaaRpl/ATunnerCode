@@ -8,7 +8,7 @@ enum PowerSourceState: Equatable {
     case unknown
 }
 
-struct CpuSample {
+struct CpuSample: Equatable {
     let loadPercent: Double
     let estimatedGhz: Double
     let thermalState: ProcessInfo.ThermalState

@@ -53,7 +53,10 @@ struct TelemetryManagerTests {
     static func makeFixture(
         isStartupInitialized: Bool = true,
         batteryFallbackTTL: TimeInterval = 10.0,
+        powerStatePollTTL: TimeInterval = 20.0,
         uptimeProvider: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        lowPowerModeProvider: @escaping @Sendable () -> Bool = { ProcessInfo.processInfo.isLowPowerModeEnabled },
+        notificationCenter: NotificationCenter = .default,
         cpuMonitor: CpuMonitor = CpuMonitor(baseGhz: 1.9),
         hardwareDetector: @escaping @Sendable () -> HardwareProfile = {
             HardwareProfile(
@@ -114,6 +117,10 @@ struct TelemetryManagerTests {
         powerRestorer: @escaping @Sendable (PowerCapabilities) -> (success: Bool, message: String) = { _ in
             (true, "Restored")
         },
+        cpuSampler: (@Sendable (CpuMonitor, Bool) -> CpuSample)? = nil,
+        memorySampler: (@Sendable () -> MemorySnapshot)? = nil,
+        wattSampler: (@Sendable (Double, Bool, Bool) -> PowerWattSample)? = nil,
+        appSettingsProvider: (@MainActor () -> AppSettingsModel)? = nil,
         activePresetSaver: @escaping @MainActor (String) -> Void = { _ in },
         notifier: @escaping @MainActor (String, String) -> Void = { _, _ in }
     ) async -> TelemetryManager {
@@ -192,7 +199,10 @@ struct TelemetryManagerTests {
                 cpuMonitor: cpuMonitor,
                 isStartupInitialized: isStartupInitialized,
                 batteryFallbackTTL: batteryFallbackTTL,
+                powerStatePollTTL: powerStatePollTTL,
                 uptimeProvider: uptimeProvider,
+                lowPowerModeProvider: lowPowerModeProvider,
+                notificationCenter: notificationCenter,
                 hardwareDetector: managedHardwareDetector ?? { _ in hardwareDetector() },
                 healthAuditor: managedHealthAuditor ?? { thermal, _ in healthAuditor(thermal) },
                 batteryFallbackReader: managedBatteryFallbackReader ?? { _ in batteryFallbackReader() },
@@ -201,6 +211,10 @@ struct TelemetryManagerTests {
                 presetApplier: presetApplier,
                 ultraApplier: ultraApplier,
                 powerRestorer: powerRestorer,
+                memorySampler: memorySampler ?? { MemoryEngine.getSnapshot() },
+                cpuSampler: cpuSampler ?? { mon, lpm in mon.sample(lowPowerMode: lpm, allowSynchronousFallback: false) },
+                wattSampler: wattSampler ?? { load, ac, chg in PowerWattMonitor.sample(cpuLoadPercent: load, isOnAc: ac, isCharging: chg) },
+                appSettingsProvider: appSettingsProvider ?? { AppSettingsStore.shared.settings },
                 activePresetSaver: activePresetSaver,
                 notifier: notifier
             )
@@ -1537,6 +1551,412 @@ struct TelemetryManagerTests {
             await MainActor.run { }
             let finalSrc = await MainActor.run { tm.cpuSample.powerSource }
             assert(fallbackCount.value == 1 && finalSrc != .battery(batteryPercent: 40), "stopMonitoring() cleared pending forced fallback (count=\(fallbackCount.value), src=\(finalSrc))")
+        }
+
+        // Test 30: Power-state TTL suppression & AC/Battery transition bypass
+        do {
+            print("\n[Test 30] Power-state TTL suppression & AC/Battery transition bypass")
+            let nowUptime = LockedValue<TimeInterval>(100.0)
+            let pollCount = LockedValue(0)
+            let tm = await makeFixture(
+                powerStatePollTTL: 20.0,
+                uptimeProvider: { nowUptime.value },
+                liveStateReader: { isOnAc in
+                    pollCount.withLock { $0 += 1 }
+                    return LivePowerState(
+                        lowPowerMode: false, powerNap: true, tcpKeepAlive: true, proximityWake: true,
+                        caffeinateActive: false,
+                        detectedModeLabel: isOnAc ? "Balanced (AC)" : "Balanced (Battery)",
+                        summaryDetail: "LPM: OFF"
+                    )
+                }
+            )
+
+            await MainActor.run { tm.schedulePowerStateRefresh(isOnAc: true, force: false) }
+            assert(await waitUntil { pollCount.value == 1 }, "Initial poll ran")
+
+            // Within 20s TTL with same AC state -> suppressed
+            nowUptime.withLock { $0 = 105.0 }
+            await MainActor.run { tm.schedulePowerStateRefresh(isOnAc: true, force: false) }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            assert(pollCount.value == 1, "Same-AC poll within 20s TTL suppressed (count=\(pollCount.value))")
+
+            // AC -> Battery transition -> bypasses TTL immediately
+            nowUptime.withLock { $0 = 106.0 }
+            await MainActor.run { tm.schedulePowerStateRefresh(isOnAc: false, force: false) }
+            assert(await waitUntil { pollCount.value == 2 }, "AC->Battery transition bypassed TTL")
+
+            // After 20s TTL expires -> non-forced poll runs again
+            nowUptime.withLock { $0 = 127.0 }
+            await MainActor.run { tm.schedulePowerStateRefresh(isOnAc: false, force: false) }
+            assert(await waitUntil { pollCount.value == 3 }, "Poll ran after 20s TTL expired")
+        }
+
+        // Test 31: NSProcessInfoPowerStateDidChange immediate in-memory LPM update + forced pmset reconciliation
+        do {
+            print("\n[Test 31] NSProcessInfoPowerStateDidChange immediate LPM update & reconciliation")
+            let nc = NotificationCenter()
+            let lpmFlag = LockedValue(false)
+            let pollGate = DispatchSemaphore(value: 0)
+            let pollStarted = LockedValue(false)
+            let pollCount = LockedValue(0)
+
+            let tm = await makeFixture(
+                powerStatePollTTL: 60.0,
+                lowPowerModeProvider: { lpmFlag.value },
+                notificationCenter: nc,
+                liveStateReader: { _ in
+                    let n = pollCount.withLock { c -> Int in c += 1; return c }
+                    if n == 2 {
+                        pollStarted.withLock { $0 = true }
+                        pollGate.wait()
+                    }
+                    return LivePowerState(
+                        lowPowerMode: lpmFlag.value, powerNap: !lpmFlag.value, tcpKeepAlive: true, proximityWake: true,
+                        caffeinateActive: false,
+                        detectedModeLabel: lpmFlag.value ? "Efficient (Low Power)" : "Balanced (AC)",
+                        summaryDetail: "LPM: \(lpmFlag.value ? "ON" : "OFF")"
+                    )
+                }
+            )
+
+            await MainActor.run { tm.startMonitoring() }
+            assert(await waitUntil { pollCount.value == 1 }, "Initial startup/poll ran")
+
+            lpmFlag.withLock { $0 = true }
+            nc.post(name: .NSProcessInfoPowerStateDidChange, object: nil)
+
+            // Must update LPM in-memory immediately BEFORE pmset poll unblocks
+            assert(await waitUntil { tm.powerState.lowPowerMode == true && pollStarted.value }, "LPM updated in-memory immediately while pmset reconciliation in flight")
+            let napBeforePoll = await MainActor.run { tm.powerState.powerNap }
+            assert(napBeforePoll == true, "powerNap remains prior value until pmset reconciles")
+
+            pollGate.signal()
+            assert(await waitUntil { tm.powerState.powerNap == false }, "Forced pmset reconciliation updated powerNap")
+            await MainActor.run { tm.stopMonitoring() }
+        }
+
+        // Test 32: Force preservation across in-flight cancellation & non-forced coalescing
+        do {
+            print("\n[Test 32] Force preservation across cancelled power poll")
+            let nowUptime = LockedValue<TimeInterval>(200.0)
+            let p1Started = LockedValue(false)
+            let p1Gate = DispatchSemaphore(value: 0)
+            let p1Finished = LockedValue(false)
+            let pollCount = LockedValue(0)
+
+            let tm = await makeFixture(
+                powerStatePollTTL: 60.0,
+                uptimeProvider: { nowUptime.value },
+                managedLiveStateReader: { isOnAc, _ in
+                    let n = pollCount.withLock { c -> Int in c += 1; return c }
+                    if n == 1 {
+                        p1Started.withLock { $0 = true }
+                        p1Gate.wait()
+                        p1Finished.withLock { $0 = true }
+                    }
+                    return LivePowerState(
+                        lowPowerMode: n == 2, powerNap: true, tcpKeepAlive: true, proximityWake: true,
+                        caffeinateActive: false,
+                        detectedModeLabel: n == 2 ? "RECONCILED_FORCED" : "OLD",
+                        summaryDetail: "ok"
+                    )
+                }
+            )
+
+            await MainActor.run { tm.schedulePowerStateRefresh(isOnAc: true, force: true) }
+            assert(await waitUntil { p1Started.value }, "Poll 1 started")
+
+            await MainActor.run {
+                tm.stopMonitoring()
+                // Force=true followed by force=false while cancelled poll 1 is winding down
+                tm.schedulePowerStateRefresh(isOnAc: true, force: true)
+                tm.schedulePowerStateRefresh(isOnAc: true, force: false)
+            }
+
+            nowUptime.withLock { $0 = 201.0 }
+            p1Gate.signal()
+            assert(await waitUntil { p1Finished.value }, "Poll 1 finished")
+            assert(await waitUntil { pollCount.value == 2 && tm.powerState.detectedModeLabel == "RECONCILED_FORCED" }, "Deferred forced poll ran and was not downgraded by force=false")
+        }
+
+        // Test 33: Observer cleanup across repeated start/stop cycles
+        do {
+            print("\n[Test 33] Notification observer cleanup across repeated start/stop")
+            let nc = NotificationCenter()
+            let lpmFlag = LockedValue(false)
+            let pollCount = LockedValue(0)
+
+            let tm = await makeFixture(
+                powerStatePollTTL: 60.0,
+                lowPowerModeProvider: { lpmFlag.value },
+                notificationCenter: nc,
+                liveStateReader: { _ in
+                    pollCount.withLock { $0 += 1 }
+                    return LivePowerState(
+                        lowPowerMode: lpmFlag.value, powerNap: true, tcpKeepAlive: true, proximityWake: true,
+                        caffeinateActive: false, detectedModeLabel: "Balanced", summaryDetail: "ok"
+                    )
+                }
+            )
+
+            await MainActor.run { tm.startMonitoring() }
+            await MainActor.run { tm.stopMonitoring() }
+            let countAfterStop = pollCount.value
+
+            lpmFlag.withLock { $0 = true }
+            nc.post(name: .NSProcessInfoPowerStateDidChange, object: nil)
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            assert(pollCount.value == countAfterStop, "Notification after stopMonitoring() must be ignored")
+
+            await MainActor.run {
+                tm.startMonitoring()
+                tm.startMonitoring() // idempotent duplicate start
+            }
+            let countBeforePost = pollCount.value
+            lpmFlag.withLock { $0 = false }
+            nc.post(name: .NSProcessInfoPowerStateDidChange, object: nil)
+            assert(await waitUntil { pollCount.value == countBeforePost + 1 }, "Exactly one observer active after restart (expected \(countBeforePost + 1), got \(pollCount.value))")
+            await MainActor.run { tm.stopMonitoring() }
+        }
+
+        // Test 34: Identical LivePowerState publication suppression
+        do {
+            print("\n[Test 34] Suppression of identical LivePowerState publications")
+            let emitCount = LockedValue(0)
+            let pollCount = LockedValue(0)
+            let tm = await makeFixture(
+                powerStatePollTTL: 0.0,
+                liveStateReader: { _ in
+                    pollCount.withLock { $0 += 1 }
+                    return LivePowerState(
+                        lowPowerMode: false, powerNap: true, tcpKeepAlive: true, proximityWake: true,
+                        caffeinateActive: false, detectedModeLabel: "Balanced (AC)", summaryDetail: "LPM: OFF"
+                    )
+                }
+            )
+
+            let cancellable = await MainActor.run {
+                tm.$powerState.dropFirst().sink { _ in
+                    emitCount.withLock { $0 += 1 }
+                }
+            }
+            _ = cancellable
+
+            await MainActor.run { tm.schedulePowerStateRefresh(isOnAc: true, force: true) }
+            assert(await waitUntil { pollCount.value == 1 }, "Poll 1 ran")
+            await MainActor.run { tm.schedulePowerStateRefresh(isOnAc: true, force: true) }
+            assert(await waitUntil { pollCount.value == 2 }, "Poll 2 ran")
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            assert(emitCount.value == 0, "Identical LivePowerState must not re-publish (emits=\(emitCount.value))")
+        }
+
+        // Test 35: TelemetryHistoryStore updates and capacity preservation
+        do {
+            print("\n[Test 35] TelemetryHistoryStore capacity & ordering preservation")
+            await MainActor.run {
+                let store = TelemetryHistoryStore()
+                let token = store.acquireConsumer()
+                for i in 1...70 {
+                    store.record(cpu: Double(i), temp: Double(40 + i), watt: Double(5 + i))
+                }
+                assert(store.cpuHistory.count == 60, "cpuHistory must preserve capacity 60")
+                assert(store.tempHistory.count == 60, "tempHistory must preserve capacity 60")
+                assert(store.wattHistory.count == 60, "wattHistory must preserve capacity 60")
+                assert(store.cpuHistory.first == 11.0 && store.cpuHistory.last == 70.0, "cpuHistory must preserve FIFO order (first=\(store.cpuHistory.first ?? -1), last=\(store.cpuHistory.last ?? -1))")
+                store.releaseConsumer(token)
+            }
+        }
+
+        // Test 36: Multiple per-consumer visibility subscribers
+        do {
+            print("\n[Test 36] Multiple per-consumer visibility subscribers")
+            await MainActor.run {
+                let store = TelemetryHistoryStore()
+                assert(!store.isPublishingActive, "Initially inactive with 0 consumers")
+                let c1 = store.acquireConsumer(initiallyVisible: true)
+                let c2 = store.acquireConsumer(initiallyVisible: true)
+                assert(store.isPublishingActive && store.activeConsumerCount == 2, "Active with 2 visible consumers")
+
+                // Hiding c2 must NOT disable publication while c1 remains visible
+                store.setConsumer(c2, visible: false)
+                assert(store.isPublishingActive, "Remains active while c1 is visible even when c2 is hidden")
+
+                // Releasing c2 leaves c1 visible
+                store.releaseConsumer(c2)
+                store.releaseConsumer(c2) // idempotent duplicate release
+                assert(store.isPublishingActive && store.activeConsumerCount == 1, "Remains active while c1 remains")
+
+                // Hiding c1 makes store inactive
+                store.setConsumer(c1, visible: false)
+                store.setConsumer(c1, visible: false) // idempotent duplicate visibility update
+                assert(!store.isPublishingActive, "Inactive when last visible consumer becomes hidden")
+
+                // Restoring c1 reactivates
+                store.setConsumer(c1, visible: true)
+                assert(store.isPublishingActive, "Active again when c1 becomes visible")
+
+                store.releaseConsumer(c1)
+                assert(!store.isPublishingActive && store.activeConsumerCount == 0, "Inactive once all consumers released")
+            }
+        }
+
+        // Test 37: No chart publication while inactive + immediate snapshot on reactivation
+        do {
+            print("\n[Test 37] Zero publication while inactive & immediate snapshot on reactivation")
+            await MainActor.run {
+                let store = TelemetryHistoryStore()
+                var changeCount = 0
+                let sub = store.objectWillChange.sink { _ in
+                    changeCount += 1
+                }
+                _ = sub
+
+                for i in 1...10 {
+                    store.record(cpu: Double(i * 5), temp: 50.0, watt: 12.0)
+                }
+                assert(changeCount == 0, "Zero objectWillChange emissions while inactive (got \(changeCount))")
+                assert(store.cpuHistory.last == 0.0, "Published cpuHistory unchanged while inactive")
+
+                let token = store.acquireConsumer()
+                assert(changeCount > 0, "Reactivation immediately publishes buffered snapshot")
+                assert(store.cpuHistory.last == 50.0, "Reactivated cpuHistory contains latest buffered sample (got \(store.cpuHistory.last ?? -1))")
+                store.releaseConsumer(token)
+            }
+        }
+
+        // Test 38: Unchanged value publication suppression on tick() & isolated historyStore
+        do {
+            print("\n[Test 38] Unchanged value publication suppression & isolated historyStore")
+            let fixedCpu = CpuSample(
+                loadPercent: 18.0, estimatedGhz: 1.5, thermalState: .nominal,
+                thermalLabel: "Nominal", estimatedTempC: 48.5, powerSource: .ac(batteryPercent: 85, isCharging: false)
+            )
+            let fixedMem = MemorySnapshot(
+                totalGB: 16.0, usedGB: 6.0, freeGB: 10.0, activeGB: 4.0,
+                wiredGB: 1.5, compressedGB: 0.5, inactiveGB: 1.0, loadPercent: 38, pressureLabel: "Normal"
+            )
+            let fixedWatt = PowerWattSample(
+                systemWatts: 9.5, batteryWatts: 0, adapterInputWatts: 9.5, adapterRatedWatts: 65,
+                voltageVolts: 12.0, amperageAmps: 0.0, sourceLabel: "Fixed", isHardwareSensor: true
+            )
+            let tm = await makeFixture(
+                powerStatePollTTL: 60.0,
+                cpuSampler: { _, _ in fixedCpu },
+                memorySampler: { fixedMem },
+                wattSampler: { _, _, _ in fixedWatt }
+            )
+            let tmEmits = LockedValue(0)
+            let sub = await MainActor.run {
+                tm.objectWillChange.sink { _ in
+                    tmEmits.withLock { $0 += 1 }
+                }
+            }
+            _ = sub
+
+            // History store updates alone must not emit TelemetryManager.objectWillChange
+            await MainActor.run {
+                let token = tm.historyStore.acquireConsumer(initiallyVisible: true)
+                tm.historyStore.record(cpu: 25.0, temp: 50.0, watt: 10.0)
+                tm.historyStore.releaseConsumer(token)
+            }
+            assert(tmEmits.value == 0, "TelemetryHistoryStore updates must NOT trigger TelemetryManager.objectWillChange (got \(tmEmits.value))")
+
+            // Prime first tick & poll
+            await MainActor.run {
+                tm.tick()
+            }
+            _ = await waitUntil { tm.powerState.lowPowerMode == false }
+            await MainActor.run {
+                tm.tick() // ensure stabilized
+            }
+
+            let cpuEmits = LockedValue(0)
+            let memEmits = LockedValue(0)
+            let wattEmits = LockedValue(0)
+            let tickEmits = LockedValue(0)
+            let subs = await MainActor.run {
+                (
+                    tm.$cpuSample.dropFirst().sink { _ in cpuEmits.withLock { $0 += 1 } },
+                    tm.$memory.dropFirst().sink { _ in memEmits.withLock { $0 += 1 } },
+                    tm.$powerWatt.dropFirst().sink { _ in wattEmits.withLock { $0 += 1 } },
+                    tm.objectWillChange.sink { _ in tickEmits.withLock { $0 += 1 } }
+                )
+            }
+            _ = subs
+
+            await MainActor.run {
+                tm.tick()
+                tm.tick()
+            }
+            assert(cpuEmits.value == 0, "Unchanged CpuSample must not emit $cpuSample (got \(cpuEmits.value))")
+            assert(memEmits.value == 0, "Unchanged MemorySnapshot must not emit $memory (got \(memEmits.value))")
+            assert(wattEmits.value == 0, "Unchanged PowerWattSample must not emit $powerWatt (got \(wattEmits.value))")
+            assert(tickEmits.value == 0, "Unchanged consecutive ticks must not emit TelemetryManager.objectWillChange (got \(tickEmits.value))")
+        }
+
+        // Test 39: Background sampling, history recording, auto-clean & battery alert active while Dashboard is hidden
+        do {
+            print("\n[Test 39] Background sampling, alerts & auto-clean active while Dashboard is hidden")
+            let step = LockedValue(0)
+            let alerts = LockedValue<[String]>([])
+            let highMem = MemorySnapshot(
+                totalGB: 8.0, usedGB: 7.4, freeGB: 0.6, activeGB: 4.5,
+                wiredGB: 1.5, compressedGB: 1.4, inactiveGB: 0.4, loadPercent: 92, pressureLabel: "High Pressure"
+            )
+            var testSettings = AppSettingsModel()
+            testSettings.autoCleanEnabled = true
+            testSettings.autoCleanThresholdPercent = 85
+            testSettings.autoCleanIntervalMinutes = 5
+            testSettings.smartBatteryAlertEnabled = true
+            testSettings.batteryLowAlertPercent = 25
+
+            let tm = await makeFixture(
+                powerStatePollTTL: 60.0,
+                cpuSampler: { _, _ in
+                    let n = step.withLock { v -> Int in v += 1; return v }
+                    return CpuSample(
+                        loadPercent: 20.0 + Double(n * 5),
+                        estimatedGhz: 1.4,
+                        thermalState: .nominal,
+                        thermalLabel: "Nominal",
+                        estimatedTempC: 50.0 + Double(n),
+                        powerSource: .battery(batteryPercent: 18)
+                    )
+                },
+                memorySampler: { highMem },
+                wattSampler: { load, _, _ in
+                    PowerWattSample(
+                        systemWatts: 10.0 + (load - 20.0) / 5.0,
+                        batteryWatts: 10.0,
+                        adapterInputWatts: 0, adapterRatedWatts: 0,
+                        voltageVolts: 11.4, amperageAmps: -1.0, sourceLabel: "Battery", isHardwareSensor: true
+                    )
+                },
+                appSettingsProvider: { testSettings },
+                notifier: { title, _ in
+                    alerts.withLock { $0.append(title) }
+                }
+            )
+
+            await MainActor.run {
+                let hiddenToken = tm.historyStore.acquireConsumer(initiallyVisible: false)
+                assert(!tm.historyStore.isPublishingActive, "History store must be inactive while consumer is hidden")
+                tm.tick()
+                tm.tick()
+                assert(tm.historyStore.wattHistory.last == 10.0, "Published wattHistory stays frozen while hidden")
+
+                // Reactivate consumer: buffered values from hidden ticks must publish immediately in order
+                tm.historyStore.setConsumer(hiddenToken, visible: true)
+                assert(Array(tm.historyStore.cpuHistory.suffix(2)) == [25.0, 30.0], "Reactivated cpuHistory must contain [25.0, 30.0], got \(Array(tm.historyStore.cpuHistory.suffix(2)))")
+                assert(Array(tm.historyStore.tempHistory.suffix(2)) == [51.0, 52.0], "Reactivated tempHistory must contain [51.0, 52.0], got \(Array(tm.historyStore.tempHistory.suffix(2)))")
+                assert(Array(tm.historyStore.wattHistory.suffix(2)) == [11.0, 12.0], "Reactivated wattHistory must contain [11.0, 12.0], got \(Array(tm.historyStore.wattHistory.suffix(2)))")
+                assert(tm.historyStore.cpuHistory.count == 60 && tm.historyStore.tempHistory.count == 60, "Capacity preserved across hidden ticks")
+                assert(tm.cpuSample.powerSource == .battery(batteryPercent: 18), "Background cpuSample updated while hidden")
+                assert(alerts.value.contains("Smart Battery Care"), "Smart battery alert must still fire while Dashboard is hidden")
+                tm.historyStore.releaseConsumer(hiddenToken)
+            }
+            assert(await waitUntil { tm.statusBanner.contains("RAM dibersihkan") }, "Auto-clean must still execute while Dashboard is hidden")
         }
 
         let finalStats = stats.value

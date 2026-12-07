@@ -45,7 +45,21 @@ struct PowerWattMonitorTestRunner {
         test16_AppendTruncateWithoutSparseGrowth()
         test17_NoMainActorFileIO()
         test18_DuplicateOneShotMeasurementRejection()
-        print("ALL 18 PowerWattMonitorTests PASSED")
+        test19_StopBeforeShellOpensFifoDefersCloseUntilAck()
+        test20_StopImmediatelyAfterFifoAck()
+        test21_ShellExitsBeforeAcknowledgement()
+        test22_HandshakeTimeoutBeforeFifoAck()
+        test23_StaleAcknowledgementFromPreviousSession()
+        test24_RepeatedStopWhileWaitingForAck()
+        test25_EmptyFifoAcknowledgementRejected()
+        test26_AckTimeoutDoesNotCloseFifoAndPreservesOwnership()
+        test27_StaleStopContinuationDoesNotMutateNewerSession()
+        print("ALL 27 PowerWattMonitorTests PASSED")
+    }
+
+    static func fifoAckShellLine(runDir: String) -> String {
+        let sid = (runDir as NSString).lastPathComponent.replacingOccurrences(of: "atunnercode_", with: "")
+        return "printf '%s' '\(sid)' > '\(runDir)/fifo_opened' || exit 1"
     }
 
     // 1. Duplicate start rejection
@@ -139,6 +153,7 @@ struct PowerWattMonitorTestRunner {
                 /usr/bin/mkfifo -m 0600 '\(runDir)/control.fifo' || exit 1
                 /usr/bin/touch '\(runDir)/shell_started' || exit 1
                 exec 3< '\(runDir)/control.fifo'
+                \(fifoAckShellLine(runDir: runDir))
                 /bin/cat <&3 >/dev/null 2>&1
                 /bin/rm -rf '\(runDir)'
                 """
@@ -186,6 +201,7 @@ struct PowerWattMonitorTestRunner {
                 /usr/bin/touch '\(runDir)/power.log' || exit 1
                 /usr/bin/touch '\(runDir)/shell_started' || exit 1
                 exec 3< '\(runDir)/control.fifo'
+                \(fifoAckShellLine(runDir: runDir))
                 /usr/bin/touch '\(runDir)/pm_launched' || exit 1
                 /usr/bin/touch '\(runDir)/ready' || exit 1
                 /bin/cat <&3 >/dev/null 2>&1
@@ -233,6 +249,7 @@ struct PowerWattMonitorTestRunner {
                 /usr/bin/mkfifo -m 0600 '\(runDir)/control.fifo' || exit 1
                 /usr/bin/touch '\(runDir)/shell_started' || exit 1
                 exec 3< '\(runDir)/control.fifo'
+                \(fifoAckShellLine(runDir: runDir))
                 /bin/cat <&3 >/dev/null 2>&1
                 /bin/rm -rf '\(runDir)'
                 """
@@ -275,6 +292,7 @@ struct PowerWattMonitorTestRunner {
                 /usr/bin/touch '\(runDir)/power.log' || exit 1
                 /usr/bin/touch '\(runDir)/shell_started' || exit 1
                 exec 3< '\(runDir)/control.fifo'
+                \(fifoAckShellLine(runDir: runDir))
                 /usr/bin/touch '\(runDir)/ready' || exit 1
                 /bin/cat <&3 >/dev/null 2>&1
                 /bin/rm -rf '\(runDir)'
@@ -318,6 +336,7 @@ struct PowerWattMonitorTestRunner {
                 /usr/bin/touch '\(runDir)/power.log' || exit 1
                 /usr/bin/touch '\(runDir)/shell_started' || exit 1
                 exec 3< '\(runDir)/control.fifo'
+                \(fifoAckShellLine(runDir: runDir))
                 /usr/bin/touch '\(runDir)/ready' || exit 1
                 /bin/cat <&3 >/dev/null 2>&1
                 /bin/rm -rf '\(runDir)'
@@ -447,6 +466,7 @@ struct PowerWattMonitorTestRunner {
                 /usr/bin/touch '\(runDir)/power.log' || exit 1
                 /usr/bin/touch '\(runDir)/shell_started' || exit 1
                 exec 3< '\(runDir)/control.fifo'
+                \(fifoAckShellLine(runDir: runDir))
                 /bin/sleep 20 &
                 PM_PID=$!
                 echo "$PM_PID" > '\(runDir)/child.pid'
@@ -505,6 +525,7 @@ struct PowerWattMonitorTestRunner {
                 /usr/bin/touch '\(runDir)/power.log' || exit 1
                 /usr/bin/touch '\(runDir)/shell_started' || exit 1
                 exec 3< '\(runDir)/control.fifo'
+                \(fifoAckShellLine(runDir: runDir))
                 /usr/bin/python3 -c "import os,signal,time; signal.signal(signal.SIGTERM,signal.SIG_IGN); open('\(pyReady)','w').write(str(os.getpid())); time.sleep(20)" &
                 PM_PID=$!
                 /usr/bin/touch '\(runDir)/ready' || exit 1
@@ -608,6 +629,7 @@ struct PowerWattMonitorTestRunner {
                 /usr/bin/touch '\(runDir)/power.log' || exit 1
                 /usr/bin/touch '\(runDir)/shell_started' || exit 1
                 exec 3< '\(runDir)/control.fifo'
+                \(fifoAckShellLine(runDir: runDir))
                 /usr/bin/touch '\(runDir)/ready' || exit 1
                 /bin/cat <&3 >/dev/null 2>&1
                 if [ "\(idx)" = "1" ]; then /bin/sleep 0.1; fi
@@ -720,6 +742,7 @@ struct PowerWattMonitorTestRunner {
                 echo "Package Power: 8.88 W" >> '\(runDir)/power.log'
                 /usr/bin/touch '\(runDir)/shell_started' || exit 1
                 exec 3< '\(runDir)/control.fifo'
+                \(fifoAckShellLine(runDir: runDir))
                 /usr/bin/touch '\(runDir)/ready' || exit 1
                 /bin/cat <&3 >/dev/null 2>&1
                 /bin/rm -rf '\(runDir)'
@@ -793,6 +816,481 @@ struct PowerWattMonitorTestRunner {
         gate.signal()
         expect(waitUntil(timeout: 2.0) { MainActor.assumeIsolated { tm.pkgPowerSummary == "Package Power: 7.00 W" } }, "First measurement must complete")
         print("PASS: test18_DuplicateOneShotMeasurementRejection")
+    }
+
+    // 19. Stop requested before the shell opens the FIFO (defers close until fifo_opened ack)
+    static func test19_StopBeforeShellOpensFifoDefersCloseUntilAck() {
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let allowOpenFile = dir.appendingPathComponent("allow_open").path
+        let eofSeenFile = dir.appendingPathComponent("eof_seen").path
+
+        var childPid: pid_t = 0
+        defer { if childPid > 0 { _ = Darwin.kill(childPid, SIGKILL) } }
+
+        let mgr = LivePkgStreamManager(
+            runBaseDir: dir.path,
+            startupTimeout: 3.0,
+            stopGraceTimeout: 2.0,
+            processFactory: { _, runDir in
+                let sh = """
+                /bin/mkdir -m 0755 '\(runDir)' || exit 1
+                /usr/bin/mkfifo -m 0600 '\(runDir)/control.fifo' || exit 1
+                /usr/bin/touch '\(runDir)/shell_started' || exit 1
+                while [ ! -f '\(allowOpenFile)' ]; do /bin/sleep 0.01; done
+                exec 3< '\(runDir)/control.fifo'
+                \(fifoAckShellLine(runDir: runDir))
+                /bin/cat <&3 >/dev/null 2>&1
+                /usr/bin/touch '\(eofSeenFile)'
+                /bin/rm -rf '\(runDir)'
+                """
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/bin/sh")
+                p.arguments = ["-c", sh]
+                return p
+            }
+        )
+
+        expect(mgr.start(onStop: {}), "Start must succeed")
+        childPid = mgr.currentPid ?? 0
+        expect(waitUntil(timeout: 2.0) { mgr.currentState == .launchingPowermetrics }, "Must reach .launchingPowermetrics (app opened O_RDWR)")
+
+        let stopDone = DispatchSemaphore(value: 0)
+        var stopFiredEarly = false
+        mgr.stop {
+            stopFiredEarly = true
+            stopDone.signal()
+        }
+        expect(mgr.currentState == .stopping, "State must be .stopping while awaiting fifo_opened ack")
+        expect(!stopFiredEarly, "Stop must not complete before shell acknowledges FIFO open")
+
+        // Now allow the shell to execute exec 3< and write fifo_opened
+        FileManager.default.createFile(atPath: allowOpenFile, contents: Data())
+        expect(stopDone.wait(timeout: .now() + 3.0) == .success, "Stop must complete once shell acks fifo_opened and receives EOF")
+        expect(FileManager.default.fileExists(atPath: eofSeenFile), "Shell must have observed clean EOF on cat <&3")
+        expect(mgr.currentState == .stopped, "State must transition to .stopped")
+        childPid = 0
+        print("PASS: test19_StopBeforeShellOpensFifoDefersCloseUntilAck")
+    }
+
+    // 20. Stop requested immediately after FIFO-open acknowledgement
+    static func test20_StopImmediatelyAfterFifoAck() {
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let ackMarker = dir.appendingPathComponent("ack_written").path
+
+        var childPid: pid_t = 0
+        defer { if childPid > 0 { _ = Darwin.kill(childPid, SIGKILL) } }
+
+        let mgr = LivePkgStreamManager(
+            runBaseDir: dir.path,
+            startupTimeout: 2.0,
+            stopGraceTimeout: 1.0,
+            processFactory: { _, runDir in
+                let sessionId = (runDir as NSString).lastPathComponent.replacingOccurrences(of: "atunnercode_", with: "")
+                let sh = """
+                /bin/mkdir -m 0755 '\(runDir)' || exit 1
+                /usr/bin/mkfifo -m 0600 '\(runDir)/control.fifo' || exit 1
+                /usr/bin/touch '\(runDir)/shell_started' || exit 1
+                exec 3< '\(runDir)/control.fifo'
+                printf '%s' '\(sessionId)' > '\(runDir)/fifo_opened' || exit 1
+                /usr/bin/touch '\(ackMarker)'
+                /bin/cat <&3 >/dev/null 2>&1
+                /bin/rm -rf '\(runDir)'
+                """
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/bin/sh")
+                p.arguments = ["-c", sh]
+                return p
+            }
+        )
+
+        expect(mgr.start(onStop: {}), "Start must succeed")
+        childPid = mgr.currentPid ?? 0
+        expect(waitUntil(timeout: 2.0) { FileManager.default.fileExists(atPath: ackMarker) }, "Shell must write session-scoped fifo_opened ack")
+
+        var stopped = false
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            stopped = mgr.stopAndWait(timeout: 2.0)
+            done.signal()
+        }
+        expect(done.wait(timeout: .now() + 2.5) == .success && stopped, "Immediate stop after fifo_opened ack must succeed")
+        expect(mgr.currentState == .stopped, "State must be .stopped")
+        childPid = 0
+        print("PASS: test20_StopImmediatelyAfterFifoAck")
+    }
+
+    // 21. Shell exits before acknowledgement
+    static func test21_ShellExitsBeforeAcknowledgement() {
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let mgr = LivePkgStreamManager(
+            runBaseDir: dir.path,
+            startupTimeout: 5.0,
+            stopGraceTimeout: 1.0,
+            processFactory: { _, runDir in
+                let sh = """
+                /bin/mkdir -m 0755 '\(runDir)' || exit 1
+                /usr/bin/mkfifo -m 0600 '\(runDir)/control.fifo' || exit 1
+                /usr/bin/touch '\(runDir)/shell_started' || exit 1
+                /bin/sleep 0.05
+                exit 1
+                """
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/bin/sh")
+                p.arguments = ["-c", sh]
+                return p
+            }
+        )
+
+        var onStopCalled = false
+        expect(mgr.start(onStop: { onStopCalled = true }), "Start must succeed")
+        expect(waitUntil(timeout: 2.0) { onStopCalled }, "Early shell exit before ack must trigger onStop promptly")
+        if case .failed = mgr.currentState {
+            // expected
+        } else {
+            expect(false, "Expected .failed when shell exits non-zero before ack, got \(mgr.currentState)")
+        }
+        expect(mgr.currentPid == nil, "PID must be cleared")
+        print("PASS: test21_ShellExitsBeforeAcknowledgement")
+    }
+
+    // 22. Handshake timeout before FIFO acknowledgement
+    static func test22_HandshakeTimeoutBeforeFifoAck() {
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        var childPid: pid_t = 0
+        defer { if childPid > 0 { _ = Darwin.kill(childPid, SIGKILL) } }
+
+        let mgr = LivePkgStreamManager(
+            runBaseDir: dir.path,
+            startupTimeout: 0.15,
+            stopGraceTimeout: 0.3,
+            processFactory: { _, runDir in
+                let sh = """
+                /bin/mkdir -m 0755 '\(runDir)' || exit 1
+                /usr/bin/mkfifo -m 0600 '\(runDir)/control.fifo' || exit 1
+                /usr/bin/touch '\(runDir)/shell_started' || exit 1
+                /bin/sleep 10
+                """
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/bin/sh")
+                p.arguments = ["-c", sh]
+                return p
+            }
+        )
+
+        var stopped = false
+        expect(mgr.start(onStop: { stopped = true }), "Start must succeed")
+        childPid = mgr.currentPid ?? 0
+        expect(waitUntil(timeout: 2.0) { stopped }, "Handshake timeout before fifo_opened must terminate and fire onStop")
+        if case .failed = mgr.currentState {
+            // expected
+        } else {
+            expect(false, "Expected .failed on handshake timeout, got \(mgr.currentState)")
+        }
+        expect(mgr.currentPid == nil, "PID must be cleared after timeout")
+        childPid = 0
+        print("PASS: test22_HandshakeTimeoutBeforeFifoAck")
+    }
+
+    // 23. Stale/mismatched acknowledgement from another session cannot advance current session
+    static func test23_StaleAcknowledgementFromPreviousSession() {
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        var childPid: pid_t = 0
+        defer { if childPid > 0 { _ = Darwin.kill(childPid, SIGKILL) } }
+
+        let mgr = LivePkgStreamManager(
+            runBaseDir: dir.path,
+            startupTimeout: 0.25,
+            stopGraceTimeout: 0.3,
+            processFactory: { _, runDir in
+                let sh = """
+                /bin/mkdir -m 0755 '\(runDir)' || exit 1
+                /usr/bin/mkfifo -m 0600 '\(runDir)/control.fifo' || exit 1
+                /usr/bin/touch '\(runDir)/shell_started' || exit 1
+                exec 3< '\(runDir)/control.fifo'
+                printf '%s' 'stale-previous-session-id' > '\(runDir)/fifo_opened' || exit 1
+                /usr/bin/touch '\(runDir)/ready' || exit 1
+                /bin/cat <&3 >/dev/null 2>&1
+                /bin/rm -rf '\(runDir)'
+                """
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/bin/sh")
+                p.arguments = ["-c", sh]
+                return p
+            }
+        )
+
+        var stopped = false
+        expect(mgr.start(onStop: { stopped = true }), "Start must succeed")
+        childPid = mgr.currentPid ?? 0
+        expect(waitUntil(timeout: 2.0) { stopped }, "Mismatched session ack must be rejected and time out")
+        if case .failed = mgr.currentState {
+            // expected
+        } else {
+            expect(false, "Mismatched ack must not transition to .running; got \(mgr.currentState)")
+        }
+        childPid = 0
+        print("PASS: test23_StaleAcknowledgementFromPreviousSession")
+    }
+
+    // 24. Repeated stop requests while waiting for acknowledgement
+    static func test24_RepeatedStopWhileWaitingForAck() {
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let allowOpenFile = dir.appendingPathComponent("allow_open_multi").path
+
+        var childPid: pid_t = 0
+        defer { if childPid > 0 { _ = Darwin.kill(childPid, SIGKILL) } }
+
+        let mgr = LivePkgStreamManager(
+            runBaseDir: dir.path,
+            startupTimeout: 3.0,
+            stopGraceTimeout: 2.0,
+            processFactory: { _, runDir in
+                let sh = """
+                /bin/mkdir -m 0755 '\(runDir)' || exit 1
+                /usr/bin/mkfifo -m 0600 '\(runDir)/control.fifo' || exit 1
+                /usr/bin/touch '\(runDir)/shell_started' || exit 1
+                while [ ! -f '\(allowOpenFile)' ]; do /bin/sleep 0.01; done
+                exec 3< '\(runDir)/control.fifo'
+                \(fifoAckShellLine(runDir: runDir))
+                /bin/cat <&3 >/dev/null 2>&1
+                /bin/rm -rf '\(runDir)'
+                """
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/bin/sh")
+                p.arguments = ["-c", sh]
+                return p
+            }
+        )
+
+        expect(mgr.start(onStop: {}), "Start must succeed")
+        childPid = mgr.currentPid ?? 0
+        expect(waitUntil(timeout: 2.0) { mgr.currentState == .launchingPowermetrics }, "Must reach .launchingPowermetrics")
+
+        let lock = NSLock()
+        var c1 = 0, c2 = 0, c3 = 0
+        let w1 = DispatchSemaphore(value: 0)
+        let w2 = DispatchSemaphore(value: 0)
+        let w3 = DispatchSemaphore(value: 0)
+
+        mgr.stop { lock.lock(); c1 += 1; lock.unlock(); w1.signal() }
+        mgr.stop { lock.lock(); c2 += 1; lock.unlock(); w2.signal() }
+        mgr.stop { lock.lock(); c3 += 1; lock.unlock(); w3.signal() }
+
+        lock.lock(); let pre = (c1, c2, c3); lock.unlock()
+        expect(pre == (0, 0, 0), "No waiter may fire before fifo_opened ack: \(pre)")
+
+        FileManager.default.createFile(atPath: allowOpenFile, contents: Data())
+        expect(w1.wait(timeout: .now() + 3.0) == .success, "Waiter 1 must fire")
+        expect(w2.wait(timeout: .now() + 3.0) == .success, "Waiter 2 must fire")
+        expect(w3.wait(timeout: .now() + 3.0) == .success, "Waiter 3 must fire")
+        lock.lock(); let post = (c1, c2, c3); lock.unlock()
+        expect(post == (1, 1, 1), "Each joined stop waiter must fire exactly once: \(post)")
+        expect(mgr.currentState == .stopped, "State must be .stopped")
+        childPid = 0
+        print("PASS: test24_RepeatedStopWhileWaitingForAck")
+    }
+
+    // 25. Empty fifo_opened acknowledgement must be rejected
+    static func test25_EmptyFifoAcknowledgementRejected() {
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        var childPid: pid_t = 0
+        defer { if childPid > 0 { _ = Darwin.kill(childPid, SIGKILL) } }
+
+        let mgr = LivePkgStreamManager(
+            runBaseDir: dir.path,
+            startupTimeout: 0.2,
+            stopGraceTimeout: 0.3,
+            processFactory: { _, runDir in
+                let sh = """
+                /bin/mkdir -m 0755 '\(runDir)' || exit 1
+                /usr/bin/mkfifo -m 0600 '\(runDir)/control.fifo' || exit 1
+                /usr/bin/touch '\(runDir)/shell_started' || exit 1
+                exec 3< '\(runDir)/control.fifo'
+                /usr/bin/touch '\(runDir)/fifo_opened' || exit 1
+                /usr/bin/touch '\(runDir)/ready' || exit 1
+                /bin/cat <&3 >/dev/null 2>&1
+                /bin/rm -rf '\(runDir)'
+                """
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/bin/sh")
+                p.arguments = ["-c", sh]
+                return p
+            }
+        )
+
+        var stopped = false
+        expect(mgr.start(onStop: { stopped = true }), "Start must succeed")
+        childPid = mgr.currentPid ?? 0
+        expect(waitUntil(timeout: 2.0) { stopped }, "Empty fifo_opened ack must be rejected and time out")
+        if case .failed = mgr.currentState {
+            // expected
+        } else {
+            expect(false, "Empty fifo_opened must not transition to .running; got \(mgr.currentState)")
+        }
+        childPid = 0
+        print("PASS: test25_EmptyFifoAcknowledgementRejected")
+    }
+
+    // 26. Ack timeout does not close FIFO descriptor and preserves .stopping ownership
+    static func test26_AckTimeoutDoesNotCloseFifoAndPreservesOwnership() {
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        var childPid: pid_t = 0
+        defer { if childPid > 0 { _ = Darwin.kill(childPid, SIGKILL) } }
+
+        let mgr = LivePkgStreamManager(
+            runBaseDir: dir.path,
+            startupTimeout: 0.15,
+            stopGraceTimeout: 0.2,
+            processFactory: { _, runDir in
+                let sh = """
+                /bin/mkdir -m 0755 '\(runDir)' || exit 1
+                /usr/bin/mkfifo -m 0600 '\(runDir)/control.fifo' || exit 1
+                /usr/bin/touch '\(runDir)/shell_started' || exit 1
+                /bin/sleep 10
+                """
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/bin/sh")
+                p.arguments = ["-c", sh]
+                return p
+            }
+        )
+
+        expect(mgr.start(onStop: {}), "Start must succeed")
+        childPid = mgr.currentPid ?? 0
+        expect(waitUntil(timeout: 2.0) { mgr.currentState == .launchingPowermetrics }, "Must reach .launchingPowermetrics with open FIFO")
+        expect(mgr.hasOpenFifoDescriptor, "FIFO descriptor must be open")
+
+        var waitRes = true
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            waitRes = mgr.stopAndWait(timeout: 0.35)
+            done.signal()
+        }
+        expect(done.wait(timeout: .now() + 2.0) == .success, "stopAndWait must return after timeout")
+        expect(!waitRes, "stopAndWait must return false when fifo_opened ack timed out")
+        expect(mgr.currentState == .stopping, "State must stay .stopping when ack times out (got \(mgr.currentState))")
+        expect(mgr.hasOpenFifoDescriptor, "FIFO descriptor must NOT be closed solely due to ack timeout")
+        expect(mgr.currentPid == childPid, "Process ownership must remain retained")
+        expect(!mgr.start(onStop: {}), "New start must be rejected while .stopping")
+
+        // Now kill child process; terminationHandler finalizes and closes FIFO
+        _ = Darwin.kill(childPid, SIGKILL)
+        expect(waitUntil(timeout: 2.0) { mgr.currentState == .stopped && mgr.currentPid == nil }, "Confirmed exit must finalize to .stopped")
+        expect(!mgr.hasOpenFifoDescriptor, "FIFO descriptor must be closed after confirmed exit")
+        childPid = 0
+        print("PASS: test26_AckTimeoutDoesNotCloseFifoAndPreservesOwnership")
+    }
+
+    // 27. Stale stopQueue continuation from an older session must not mutate a newer session's FIFO/pending-close state
+    static func test27_StaleStopContinuationDoesNotMutateNewerSession() {
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        var pid1: pid_t = 0
+        var pid2: pid_t = 0
+        defer {
+            if pid1 > 0 { _ = Darwin.kill(pid1, SIGKILL) }
+            if pid2 > 0 { _ = Darwin.kill(pid2, SIGKILL) }
+        }
+
+        var sessionCount = 0
+        var runDir2 = ""
+
+        let mgr = LivePkgStreamManager(
+            runBaseDir: dir.path,
+            startupTimeout: 0.4,
+            stopGraceTimeout: 0.2,
+            processFactory: { _, runDir in
+                sessionCount += 1
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/bin/sh")
+                if sessionCount == 1 {
+                    let sh = """
+                    /bin/mkdir -m 0755 '\(runDir)' || exit 1
+                    /usr/bin/mkfifo -m 0600 '\(runDir)/control.fifo' || exit 1
+                    /usr/bin/touch '\(runDir)/shell_started' || exit 1
+                    /bin/sleep 10
+                    """
+                    p.arguments = ["-c", sh]
+                } else {
+                    runDir2 = runDir
+                    let ackLine = fifoAckShellLine(runDir: runDir)
+                    let sh = """
+                    /bin/mkdir -m 0755 '\(runDir)' || exit 1
+                    /usr/bin/mkfifo -m 0600 '\(runDir)/control.fifo' || exit 1
+                    /usr/bin/touch '\(runDir)/shell_started' || exit 1
+                    while [ ! -f '\(runDir)/allow_ack' ]; do /bin/sleep 0.02; done
+                    exec 3< '\(runDir)/control.fifo'
+                    \(ackLine)
+                    /bin/cat <&3 >/dev/null 2>&1
+                    /bin/rm -rf '\(runDir)'
+                    """
+                    p.arguments = ["-c", sh]
+                }
+                return p
+            }
+        )
+
+        // Start session 1 and initiate stop so its stopQueue continuation blocks on ackSem.wait(0.4s)
+        expect(mgr.start(onStop: {}), "Session 1 start must succeed")
+        pid1 = mgr.currentPid ?? 0
+        expect(waitUntil(timeout: 2.0) { mgr.currentState == .launchingPowermetrics }, "Session 1 must reach .launchingPowermetrics")
+        expect(mgr.hasOpenFifoDescriptor, "Session 1 FIFO descriptor must be open")
+
+        mgr.stop()
+        expect(mgr.currentState == .stopping, "Session 1 must enter .stopping")
+        expect(mgr.hasPendingFifoCloseAfterAck, "Session 1 must set pendingFifoCloseAfterAck")
+
+        // Kill session 1 so terminationHandler finalizes it to .stopped while session 1's stopQueue closure is still waiting on ackSem
+        _ = Darwin.kill(pid1, SIGKILL)
+        expect(waitUntil(timeout: 2.0) { mgr.currentState == .stopped }, "Session 1 must finalize to .stopped on exit")
+        pid1 = 0
+
+        // Let part of session 1's 0.4s ackSem.wait elapse so session 1 times out BEFORE session 2's 0.4s startupTimeout
+        Thread.sleep(forTimeInterval: 0.22)
+
+        // Start session 2 before session 1's 0.4s ackSem.wait expires
+        var session2Stopped = false
+        expect(mgr.start(onStop: { session2Stopped = true }), "Session 2 start must succeed")
+        pid2 = mgr.currentPid ?? 0
+        expect(waitUntil(timeout: 2.0) { mgr.currentState == .launchingPowermetrics }, "Session 2 must reach .launchingPowermetrics")
+        expect(mgr.hasOpenFifoDescriptor, "Session 2 FIFO descriptor must be open")
+
+        // Stop session 2 before its fifo_opened ack so session 2 also owns pendingFifoCloseAfterAck
+        mgr.stop()
+        expect(mgr.currentState == .stopping, "Session 2 must enter .stopping")
+        expect(mgr.hasPendingFifoCloseAfterAck, "Session 2 must set pendingFifoCloseAfterAck")
+        expect(mgr.hasOpenFifoDescriptor, "Session 2 FIFO descriptor must remain open while waiting for ack")
+
+        // Wait past session 1's 0.4s ackSem.wait timeout (while session 2's startupTimeout has not yet expired)
+        Thread.sleep(forTimeInterval: 0.25)
+
+        expect(mgr.currentState == .stopping, "Stale session 1 continuation must not alter session 2 state (got \(mgr.currentState))")
+        expect(mgr.currentPid == pid2, "Stale session 1 continuation must not alter session 2 process ownership")
+        expect(mgr.hasOpenFifoDescriptor, "Stale session 1 continuation must not close session 2 FIFO descriptor")
+        expect(mgr.hasPendingFifoCloseAfterAck, "Stale session 1 continuation must not clear session 2 pendingFifoCloseAfterAck")
+        expect(!session2Stopped, "Stale session 1 continuation must not fire session 2 onStop")
+
+        // Allow session 2 shell to open FIFO and write fifo_opened; deferred close must now complete cleanly
+        FileManager.default.createFile(atPath: (runDir2 as NSString).appendingPathComponent("allow_ack"), contents: Data())
+        expect(waitUntil(timeout: 2.0) { session2Stopped && mgr.currentState == .stopped }, "Session 2 must complete deferred close after ack")
+        expect(!mgr.hasOpenFifoDescriptor, "Session 2 FIFO descriptor must be closed after ack")
+        expect(!mgr.hasPendingFifoCloseAfterAck, "Session 2 pendingFifoCloseAfterAck must be cleared after ack")
+        pid2 = 0
+        print("PASS: test27_StaleStopContinuationDoesNotMutateNewerSession")
     }
 }
 

@@ -37,6 +37,93 @@ private final class ActiveProcessRegistry: @unchecked Sendable {
 }
 
 @MainActor
+final class TelemetryHistoryStore: ObservableObject {
+    static let capacity = 60
+
+    @Published private(set) var cpuHistory: [Double]
+    @Published private(set) var tempHistory: [Double]
+    @Published private(set) var wattHistory: [Double]
+
+    private var cpuBuffer: [Double]
+    private var tempBuffer: [Double]
+    private var wattBuffer: [Double]
+    private var consumerVisibility: [UUID: Bool] = [:]
+    private var hasUnpublishedUpdates: Bool = false
+
+    var isPublishingActive: Bool {
+        consumerVisibility.values.contains(true)
+    }
+
+    var activeConsumerCount: Int {
+        consumerVisibility.count
+    }
+
+    init() {
+        let initCpu = Array(repeating: 0.0, count: Self.capacity)
+        let initTemp = Array(repeating: 45.0, count: Self.capacity)
+        let initWatt = Array(repeating: 10.0, count: Self.capacity)
+        self.cpuBuffer = initCpu
+        self.tempBuffer = initTemp
+        self.wattBuffer = initWatt
+        self.cpuHistory = initCpu
+        self.tempHistory = initTemp
+        self.wattHistory = initWatt
+    }
+
+    @discardableResult
+    func acquireConsumer(initiallyVisible: Bool = true) -> UUID {
+        let id = UUID()
+        let wasActive = isPublishingActive
+        consumerVisibility[id] = initiallyVisible
+        if !wasActive && isPublishingActive {
+            publishBufferedSnapshotIfNeeded()
+        }
+        return id
+    }
+
+    func releaseConsumer(_ id: UUID) {
+        consumerVisibility.removeValue(forKey: id)
+    }
+
+    func setConsumer(_ id: UUID, visible: Bool) {
+        guard let current = consumerVisibility[id], current != visible else { return }
+        let wasActive = isPublishingActive
+        consumerVisibility[id] = visible
+        if !wasActive && isPublishingActive {
+            publishBufferedSnapshotIfNeeded()
+        }
+    }
+
+    func record(cpu: Double, temp: Double, watt: Double) {
+        cpuBuffer.append(cpu)
+        if cpuBuffer.count > Self.capacity { cpuBuffer.removeFirst() }
+
+        tempBuffer.append(temp)
+        if tempBuffer.count > Self.capacity { tempBuffer.removeFirst() }
+
+        wattBuffer.append(watt)
+        if wattBuffer.count > Self.capacity { wattBuffer.removeFirst() }
+
+        if isPublishingActive {
+            cpuHistory = cpuBuffer
+            tempHistory = tempBuffer
+            wattHistory = wattBuffer
+            hasUnpublishedUpdates = false
+        } else {
+            hasUnpublishedUpdates = true
+        }
+    }
+
+    private func publishBufferedSnapshotIfNeeded() {
+        guard hasUnpublishedUpdates else { return }
+        cpuHistory = cpuBuffer
+        tempHistory = tempBuffer
+        wattHistory = wattBuffer
+        hasUnpublishedUpdates = false
+    }
+}
+
+@MainActor
 final class TelemetryManager: ObservableObject {
     static let shared = TelemetryManager()
 
@@ -47,9 +134,7 @@ final class TelemetryManager: ObservableObject {
     @Published var powerState: LivePowerState
     @Published var powerWatt: PowerWattSample
     @Published var healthReport: HardwareHealthReport
-    @Published var cpuHistory: [Double] = Array(repeating: 0, count: 60)
-    @Published var tempHistory: [Double] = Array(repeating: 45, count: 60)
-    @Published var wattHistory: [Double] = Array(repeating: 10, count: 60)
+    let historyStore: TelemetryHistoryStore
     @Published var pkgPowerSummary: String = ""
     @Published var isLivePkgActive: Bool = false
     @Published var isStartupInitialized: Bool = false
@@ -83,8 +168,14 @@ final class TelemetryManager: ObservableObject {
     private var startupGeneration: UInt64 = 0
     private var isPowerPollInFlight: Bool = false
     private var isInFlightPollCancelled: Bool = false
-    private var pendingPowerPollIsOnAc: Bool? = nil
+    private var pendingPowerPoll: (isOnAc: Bool, force: Bool)? = nil
     private var powerStateGeneration: UInt64 = 0
+    private var lastPowerStatePollUptime: TimeInterval?
+    private var lastPolledIsOnAc: Bool?
+    private let powerStatePollTTL: TimeInterval
+    private let lowPowerModeProvider: @Sendable () -> Bool
+    private let notificationCenter: NotificationCenter
+    private var powerStateObserver: NSObjectProtocol?
     private var isBatteryFallbackInFlight: Bool = false
     private var isInFlightFallbackCancelled: Bool = false
     private var pendingBatteryFallbackForce: Bool? = nil
@@ -104,6 +195,10 @@ final class TelemetryManager: ObservableObject {
     private let ultraApplier: @Sendable (PowerCapabilities) -> (success: Bool, message: String)
     private let powerRestorer: @Sendable (PowerCapabilities) -> (success: Bool, message: String)
     private let pkgOnceMeasurer: @Sendable () -> (success: Bool, summary: String)
+    private let memorySampler: @Sendable () -> MemorySnapshot
+    private let cpuSampler: @Sendable (CpuMonitor, Bool) -> CpuSample
+    private let wattSampler: @Sendable (Double, Bool, Bool) -> PowerWattSample
+    private let appSettingsProvider: @MainActor () -> AppSettingsModel
     private let activePresetSaver: @MainActor (String) -> Void
     private let notifier: @MainActor (String, String) -> Void
 
@@ -195,9 +290,13 @@ final class TelemetryManager: ObservableObject {
         powerWatt: PowerWattSample,
         healthReport: HardwareHealthReport,
         cpuMonitor: CpuMonitor,
+        historyStore: TelemetryHistoryStore? = nil,
         isStartupInitialized: Bool = true,
         batteryFallbackTTL: TimeInterval = 10.0,
+        powerStatePollTTL: TimeInterval = 20.0,
         uptimeProvider: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        lowPowerModeProvider: @escaping @Sendable () -> Bool = { ProcessInfo.processInfo.isLowPowerModeEnabled },
+        notificationCenter: NotificationCenter = .default,
         hardwareDetector: @escaping @Sendable (ManagedProcessHandle) -> HardwareProfile = { HardwareProfiler.detect(handle: $0) },
         healthAuditor: @escaping @Sendable (ProcessInfo.ThermalState, ManagedProcessHandle) -> HardwareHealthReport = { HardwareHealthEngine.runAudit(thermalState: $0, handle: $1) },
         batteryFallbackReader: @escaping @Sendable (ManagedProcessHandle) -> PowerSourceState? = { CpuMonitor.readPowerSourceViaPmset(handle: $0) },
@@ -207,6 +306,14 @@ final class TelemetryManager: ObservableObject {
         ultraApplier: @escaping @Sendable (PowerCapabilities) -> (success: Bool, message: String) = { PowerTuner.shared.applyUltraEfficient(capabilities: $0) },
         powerRestorer: @escaping @Sendable (PowerCapabilities) -> (success: Bool, message: String) = { PowerTuner.shared.restorePreviousOrDefault(capabilities: $0) },
         pkgOnceMeasurer: @escaping @Sendable () -> (success: Bool, summary: String) = { PowerWattMonitor.measureCpuPackageWattsOnce() },
+        memorySampler: @escaping @Sendable () -> MemorySnapshot = { MemoryEngine.getSnapshot() },
+        cpuSampler: @escaping @Sendable (CpuMonitor, Bool) -> CpuSample = { monitor, lpm in
+            monitor.sample(lowPowerMode: lpm, allowSynchronousFallback: false)
+        },
+        wattSampler: @escaping @Sendable (Double, Bool, Bool) -> PowerWattSample = { load, isOnAc, isCharging in
+            PowerWattMonitor.sample(cpuLoadPercent: load, isOnAc: isOnAc, isCharging: isCharging)
+        },
+        appSettingsProvider: @escaping @MainActor () -> AppSettingsModel = { AppSettingsStore.shared.settings },
         activePresetSaver: @escaping @MainActor (String) -> Void = { presetId in
             AppSettingsStore.shared.settings.activePresetId = presetId
             AppSettingsStore.shared.save()
@@ -223,9 +330,13 @@ final class TelemetryManager: ObservableObject {
         self.powerWatt = powerWatt
         self.healthReport = healthReport
         self.cpuMonitor = cpuMonitor
+        self.historyStore = historyStore ?? TelemetryHistoryStore()
         self.isStartupInitialized = isStartupInitialized
         self.batteryFallbackTTL = batteryFallbackTTL
+        self.powerStatePollTTL = max(0, powerStatePollTTL)
         self.uptimeProvider = uptimeProvider
+        self.lowPowerModeProvider = lowPowerModeProvider
+        self.notificationCenter = notificationCenter
         self.hardwareDetector = hardwareDetector
         self.healthAuditor = healthAuditor
         self.batteryFallbackReader = batteryFallbackReader
@@ -235,6 +346,10 @@ final class TelemetryManager: ObservableObject {
         self.ultraApplier = ultraApplier
         self.powerRestorer = powerRestorer
         self.pkgOnceMeasurer = pkgOnceMeasurer
+        self.memorySampler = memorySampler
+        self.cpuSampler = cpuSampler
+        self.wattSampler = wattSampler
+        self.appSettingsProvider = appSettingsProvider
         self.activePresetSaver = activePresetSaver
         self.notifier = notifier
         if isStartupInitialized {
@@ -244,6 +359,17 @@ final class TelemetryManager: ObservableObject {
 
     func startMonitoring() {
         performStartupInitialization()
+        if powerStateObserver == nil {
+            powerStateObserver = notificationCenter.addObserver(
+                forName: .NSProcessInfoPowerStateDidChange,
+                object: nil,
+                queue: nil
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.handleSystemPowerStateDidChange()
+                }
+            }
+        }
         guard timer == nil else { return }
 
         ScreenTimeEngine.shared.start { [weak self] in
@@ -255,6 +381,20 @@ final class TelemetryManager: ObservableObject {
         UpdateChecker.checkIfNeeded { [weak self] release in
             self?.availableUpdate = release
         }
+    }
+
+    private func handleSystemPowerStateDidChange() {
+        guard timer != nil || isStartupInFlight else { return }
+        let lpmNow = lowPowerModeProvider()
+        let updated = powerState.updatingLowPowerMode(lpmNow, isOnAc: cpuSample.isOnAc)
+        if updated != powerState {
+            powerState = updated
+        }
+        let targetInterval: TimeInterval = lpmNow ? 2.0 : 1.0
+        if timer != nil && currentPollInterval != targetInterval {
+            scheduleTimer(interval: targetInterval)
+        }
+        schedulePowerStateRefresh(isOnAc: cpuSample.isOnAc, force: true)
     }
 
     func performStartupInitialization() {
@@ -346,7 +486,11 @@ final class TelemetryManager: ObservableObject {
             self.capabilities = caps
             self.healthReport = health
             if self.powerStateGeneration == powerGenAtStart {
-                self.powerState = pwr
+                if self.powerState != pwr {
+                    self.powerState = pwr
+                }
+                self.lastPowerStatePollUptime = self.uptimeProvider()
+                self.lastPolledIsOnAc = self.cpuSample.isOnAc
             }
             self.isStartupInitialized = true
             if !self.isPowerOperationInProgress {
@@ -379,8 +523,12 @@ final class TelemetryManager: ObservableObject {
     func stopMonitoring() {
         timer?.invalidate()
         timer = nil
+        if let observer = powerStateObserver {
+            notificationCenter.removeObserver(observer)
+            powerStateObserver = nil
+        }
         pendingStartupAfterInFlight = false
-        pendingPowerPollIsOnAc = nil
+        pendingPowerPoll = nil
         pendingBatteryFallbackForce = nil
         if isStartupInFlight { isInFlightStartupCancelled = true }
         if isPowerPollInFlight { isInFlightPollCancelled = true }
@@ -396,16 +544,16 @@ final class TelemetryManager: ObservableObject {
     func tick() {
         // Sample CPU counters exactly once per monitoring tick without synchronous subprocess fallback.
         // Use the latest known Low Power Mode state for frequency estimation.
-        let cpu = cpuMonitor.sample(lowPowerMode: powerState.lowPowerMode, allowSynchronousFallback: false)
+        let cpu = cpuSampler(cpuMonitor, powerState.lowPowerMode)
         if cpuMonitor.lastPowerSourceUsedIOKit {
             batteryFallbackGeneration &+= 1
             pendingBatteryFallbackForce = nil
         } else {
             scheduleBatteryFallbackRefresh()
         }
-        schedulePowerStateRefresh(isOnAc: cpu.isOnAc)
-        let mem = MemoryEngine.getSnapshot()
-        var watt = PowerWattMonitor.sample(cpuLoadPercent: cpu.loadPercent, isOnAc: cpu.isOnAc, isCharging: cpu.isCharging)
+        schedulePowerStateRefresh(isOnAc: cpu.isOnAc, force: false)
+        let mem = memorySampler()
+        var watt = wattSampler(cpu.loadPercent, cpu.isOnAc, cpu.isCharging)
         if isLivePkgActive, let livePkg = PowerWattMonitor.readLatestLivePkgWatts() {
             watt = PowerWattSample(
                 systemWatts: livePkg.watts,
@@ -417,20 +565,21 @@ final class TelemetryManager: ObservableObject {
                 sourceLabel: "CPU PKG Live (powermetrics)",
                 isHardwareSensor: true
             )
-            self.pkgPowerSummary = livePkg.rawLine
+            if self.pkgPowerSummary != livePkg.rawLine {
+                self.pkgPowerSummary = livePkg.rawLine
+            }
         }
-        self.cpuSample = cpu
-        self.memory = mem
-        self.powerWatt = watt
+        if self.cpuSample != cpu {
+            self.cpuSample = cpu
+        }
+        if self.memory != mem {
+            self.memory = mem
+        }
+        if self.powerWatt != watt {
+            self.powerWatt = watt
+        }
 
-        cpuHistory.append(cpu.loadPercent)
-        if cpuHistory.count > 60 { cpuHistory.removeFirst() }
-
-        tempHistory.append(cpu.estimatedTempC)
-        if tempHistory.count > 60 { tempHistory.removeFirst() }
-
-        wattHistory.append(watt.systemWatts)
-        if wattHistory.count > 60 { wattHistory.removeFirst() }
+        historyStore.record(cpu: cpu.loadPercent, temp: cpu.estimatedTempC, watt: watt.systemWatts)
 
         checkAutoClean(mem: mem)
         checkSmartBatteryAlert(cpu: cpu)
@@ -587,16 +736,23 @@ final class TelemetryManager: ObservableObject {
         }
     }
 
-    func schedulePowerStateRefresh(isOnAc: Bool) {
+    func schedulePowerStateRefresh(isOnAc: Bool, force: Bool = true) {
+        let acTransition = (lastPolledIsOnAc != nil && lastPolledIsOnAc != isOnAc)
+        let shouldForce = force || acTransition || (lastPowerStatePollUptime == nil)
+
         if isPowerPollInFlight {
             if isInFlightPollCancelled {
-                pendingPowerPollIsOnAc = isOnAc
+                let mergedForce = (pendingPowerPoll?.force ?? false) || shouldForce
+                pendingPowerPoll = (isOnAc: isOnAc, force: mergedForce)
             }
+            return
+        }
+        if !shouldForce, let last = lastPowerStatePollUptime, (uptimeProvider() - last) < powerStatePollTTL {
             return
         }
         isPowerPollInFlight = true
         isInFlightPollCancelled = false
-        pendingPowerPollIsOnAc = nil
+        pendingPowerPoll = nil
         powerStateGeneration &+= 1
         let requestGen = powerStateGeneration
         let reader = liveStateReader
@@ -612,15 +768,19 @@ final class TelemetryManager: ObservableObject {
                 self.isPowerPollInFlight = false
                 self.isInFlightPollCancelled = false
                 if requestGen == self.powerStateGeneration && !handle.isCancelled {
-                    self.powerState = pwr
+                    self.lastPowerStatePollUptime = self.uptimeProvider()
+                    self.lastPolledIsOnAc = isOnAc
+                    if self.powerState != pwr {
+                        self.powerState = pwr
+                    }
                     let targetInterval: TimeInterval = pwr.lowPowerMode ? 2.0 : 1.0
                     if self.timer != nil && self.currentPollInterval != targetInterval {
                         self.scheduleTimer(interval: targetInterval)
                     }
                 }
-                if let deferredAc = self.pendingPowerPollIsOnAc {
-                    self.pendingPowerPollIsOnAc = nil
-                    self.schedulePowerStateRefresh(isOnAc: deferredAc)
+                if let deferred = self.pendingPowerPoll {
+                    self.pendingPowerPoll = nil
+                    self.schedulePowerStateRefresh(isOnAc: deferred.isOnAc, force: deferred.force)
                 }
             }
         }
@@ -705,7 +865,11 @@ final class TelemetryManager: ObservableObject {
                 guard let self = self else { return }
                 self.powerStateGeneration &+= 1
                 self.capabilities = updatedCaps
-                self.powerState = updatedState
+                if self.powerState != updatedState {
+                    self.powerState = updatedState
+                }
+                self.lastPowerStatePollUptime = self.uptimeProvider()
+                self.lastPolledIsOnAc = isOnAc
                 self.isPowerOperationInProgress = false
                 if self.timer != nil {
                     self.scheduleTimer(interval: updatedState.lowPowerMode ? 2.0 : 1.0)
@@ -719,7 +883,7 @@ final class TelemetryManager: ObservableObject {
     }
 
     private func checkAutoClean(mem: MemorySnapshot) {
-        let settings = AppSettingsStore.shared.settings
+        let settings = appSettingsProvider()
         guard settings.autoCleanEnabled else { return }
         guard mem.loadPercent >= settings.autoCleanThresholdPercent else { return }
         let elapsed = Date().timeIntervalSince(lastAutoCleanDate)
@@ -729,16 +893,16 @@ final class TelemetryManager: ObservableObject {
     }
 
     private func checkSmartBatteryAlert(cpu: CpuSample) {
-        let settings = AppSettingsStore.shared.settings
+        let settings = appSettingsProvider()
         guard settings.smartBatteryAlertEnabled else { return }
         switch cpu.powerSource {
         case .ac(let pct, let isCharging):
             if isCharging && pct >= settings.batteryHighAlertPercent {
                 if lastBatteryAlertState != "HIGH" {
                     lastBatteryAlertState = "HIGH"
-                    NotificationHelper.shared.notify(
-                        title: "Smart Battery Care",
-                        message: "Baterai mencapai \(pct)%. Cabut charger untuk menjaga umur baterai."
+                    notifier(
+                        "Smart Battery Care",
+                        "Baterai mencapai \(pct)%. Cabut charger untuk menjaga umur baterai."
                     )
                 }
             } else if pct > settings.batteryLowAlertPercent + 5 && pct < settings.batteryHighAlertPercent - 5 {
@@ -748,9 +912,9 @@ final class TelemetryManager: ObservableObject {
             if pct <= settings.batteryLowAlertPercent {
                 if lastBatteryAlertState != "LOW" {
                     lastBatteryAlertState = "LOW"
-                    NotificationHelper.shared.notify(
-                        title: "Smart Battery Care",
-                        message: "Baterai tersisa \(pct)%. Segera sambungkan charger."
+                    notifier(
+                        "Smart Battery Care",
+                        "Baterai tersisa \(pct)%. Segera sambungkan charger."
                     )
                 }
             } else if pct > settings.batteryLowAlertPercent + 5 && pct < settings.batteryHighAlertPercent - 5 {

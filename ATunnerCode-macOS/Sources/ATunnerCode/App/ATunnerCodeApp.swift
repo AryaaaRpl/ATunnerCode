@@ -60,16 +60,14 @@ struct ATunnerCodeSwiftUIApp: App {
     @NSApplicationDelegateAdaptor(ATunnerCodeAppDelegate.self)
     private var appDelegate: ATunnerCodeAppDelegate
 
-    @ObservedObject var telemetry = TelemetryManager.shared
-
     var body: some Scene {
         WindowGroup("ATunnerCode", id: "main") {
-            MainWindowView(telemetry: telemetry)
+            MainWindowView(telemetry: TelemetryManager.shared)
         }
         .windowStyle(.hiddenTitleBar)
 
         MenuBarExtra("ATunnerCode", systemImage: "cpu.fill") {
-            MenuBarView(telemetry: telemetry)
+            MenuBarView(telemetry: TelemetryManager.shared)
         }
     }
 }

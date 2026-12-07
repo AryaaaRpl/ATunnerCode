@@ -1,7 +1,7 @@
 import Foundation
 import Darwin
 
-struct MemorySnapshot {
+struct MemorySnapshot: Equatable {
     let totalGB: Double
     let usedGB: Double
     let freeGB: Double

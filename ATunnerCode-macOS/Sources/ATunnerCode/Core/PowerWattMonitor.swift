@@ -2,7 +2,7 @@ import Foundation
 import Darwin
 import IOKit
 
-struct PowerWattSample {
+struct PowerWattSample: Equatable {
     let systemWatts: Double
     let batteryWatts: Double
     let adapterInputWatts: Double
@@ -48,7 +48,10 @@ final class LivePkgStreamManager {
     private var token: UInt64 = 0
     private var liveProcess: Process?
     private var exitSemaphore: DispatchSemaphore?
+    private var fifoAckSemaphore: DispatchSemaphore?
     private var fifoFd: Int32 = -1
+    private var fifoOpenedAcked: Bool = false
+    private var pendingFifoCloseAfterAck: Bool = false
     private var currentRunDir: String?
     private var stopWaiters: [() -> Void] = []
     private var onStopCallback: (() -> Void)?
@@ -102,6 +105,18 @@ final class LivePkgStreamManager {
         defer { stateLock.unlock() }
         guard let proc = liveProcess, proc.isRunning else { return nil }
         return proc.processIdentifier
+    }
+
+    var hasOpenFifoDescriptor: Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return fifoFd >= 0
+    }
+
+    var hasPendingFifoCloseAfterAck: Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return pendingFifoCloseAfterAck
     }
 
     // MainActor-safe: reads only cached in-memory telemetry (zero file I/O).
@@ -170,8 +185,10 @@ final class LivePkgStreamManager {
         }
 
         let exitSem = DispatchSemaphore(value: 0)
+        let ackSem = DispatchSemaphore(value: 0)
         proc.terminationHandler = { [weak self] terminated in
             exitSem.signal()
+            ackSem.signal()
             self?.handleProcessTerminated(token: activeToken, status: terminated.terminationStatus)
         }
 
@@ -179,7 +196,10 @@ final class LivePkgStreamManager {
         pendingFailureReason = nil
         liveProcess = proc
         exitSemaphore = exitSem
+        fifoAckSemaphore = ackSem
         fifoFd = -1
+        fifoOpenedAcked = false
+        pendingFifoCloseAfterAck = false
         currentRunDir = runDir
         cachedSample = nil
         onStopCallback = onStop
@@ -191,6 +211,9 @@ final class LivePkgStreamManager {
             state = .failed(error.localizedDescription)
             liveProcess = nil
             exitSemaphore = nil
+            fifoAckSemaphore = nil
+            fifoOpenedAcked = false
+            pendingFifoCloseAfterAck = false
             currentRunDir = nil
             onStopCallback = nil
             onStateChangeCallback = nil
@@ -208,7 +231,7 @@ final class LivePkgStreamManager {
             onStateChange?(.authorizing)
         }
 
-        beginStartupHandshake(token: activeToken, runDir: runDir)
+        beginStartupHandshake(token: activeToken, sessionId: sessionId, runDir: runDir)
         return true
     }
 
@@ -233,12 +256,24 @@ final class LivePkgStreamManager {
         state = .stopping
         let proc = liveProcess
         let exitSem = exitSemaphore
+        let ackSem = fifoAckSemaphore
         let activeToken = token
-        let fdToClose = fifoFd
-        fifoFd = -1
         let grace = stopGraceTimeout
+        let ackTimeout = startupTimeout
         let timerToCancel = logTimer
         logTimer = nil
+        var fdToClose: Int32 = -1
+        var waitForFifoAck = false
+        if fifoFd >= 0 {
+            if fifoOpenedAcked {
+                fdToClose = fifoFd
+                fifoFd = -1
+            } else {
+                // Defer closing O_RDWR FIFO until shell acknowledges exec 3< "$FIFO_PATH" (or exits/times out).
+                pendingFifoCloseAfterAck = true
+                waitForFifoAck = true
+            }
+        }
         if let completion = completion {
             stopWaiters.append(completion)
         }
@@ -251,7 +286,6 @@ final class LivePkgStreamManager {
             stateCb?(.stopping)
         }
 
-        // Close O_RDWR FIFO descriptor first so root watchdog receives immediate EOF.
         if fdToClose >= 0 {
             _ = Darwin.close(fdToClose)
         }
@@ -262,6 +296,33 @@ final class LivePkgStreamManager {
         }
 
         stopQueue.async { [weak self] in
+            guard let self = self else { return }
+            self.stateLock.lock()
+            guard self.token == activeToken else {
+                self.stateLock.unlock()
+                return
+            }
+            self.stateLock.unlock()
+
+            if waitForFifoAck, let ackSem = ackSem {
+                _ = ackSem.wait(timeout: .now() + ackTimeout)
+                self.stateLock.lock()
+                guard self.token == activeToken else {
+                    self.stateLock.unlock()
+                    return
+                }
+                let ackConfirmed = self.fifoOpenedAcked
+                let procRunning = (proc?.isRunning ?? false)
+                if !ackConfirmed && procRunning {
+                    // Timeout waiting for fifo_opened does NOT prove the shell opened or exited:
+                    // keep fifoFd open, preserve .stopping + ownership, and do not report stopped.
+                    self.stateLock.unlock()
+                    return
+                }
+                self.pendingFifoCloseAfterAck = false
+                self.stateLock.unlock()
+            }
+
             var exitConfirmed = false
             if let proc = proc, let exitSem = exitSem {
                 if !proc.isRunning {
@@ -281,8 +342,15 @@ final class LivePkgStreamManager {
                 exitConfirmed = true
             }
 
-            guard let self = self, exitConfirmed else { return }
-            self.finalizeLifecycle(token: activeToken, targetState: .stopped)
+            guard exitConfirmed else { return }
+            let finalTarget: LivePkgStreamState? = {
+                self.stateLock.lock()
+                defer { self.stateLock.unlock() }
+                guard self.token == activeToken else { return nil }
+                return self.pendingFailureReason.map { .failed($0) } ?? .stopped
+            }()
+            guard let finalTarget = finalTarget else { return }
+            self.finalizeLifecycle(token: activeToken, targetState: finalTarget)
         }
     }
 
@@ -299,28 +367,34 @@ final class LivePkgStreamManager {
         return done.wait(timeout: .now() + max(0.05, timeout)) == .success
     }
 
-    private func beginStartupHandshake(token activeToken: UInt64, runDir: String) {
+    private func beginStartupHandshake(token activeToken: UInt64, sessionId: String, runDir: String) {
         handshakeQueue.async { [weak self] in
             guard let self = self else { return }
             let shellStartedPath = (runDir as NSString).appendingPathComponent("shell_started")
             let fifoPath = (runDir as NSString).appendingPathComponent("control.fifo")
+            let fifoOpenedPath = (runDir as NSString).appendingPathComponent("fifo_opened")
             let readyPath = (runDir as NSString).appendingPathComponent("ready")
             let logPath = (runDir as NSString).appendingPathComponent("power.log")
 
             var sawShellStarted = false
+            var sawFifoOpened = false
             var launchDeadline: Date?
 
             while true {
                 self.stateLock.lock()
                 let currentToken = self.token
                 let currentState = self.state
+                let waitingAckForStop = self.pendingFifoCloseAfterAck
                 let stateCb = self.onStateChangeCallback
+                let ackSem = self.fifoAckSemaphore
                 self.stateLock.unlock()
 
                 guard currentToken == activeToken else { return }
                 switch currentState {
                 case .authorizing, .launchingPowermetrics:
                     break
+                case .stopping:
+                    guard waitingAckForStop else { return }
                 default:
                     return
                 }
@@ -344,6 +418,7 @@ final class LivePkgStreamManager {
                         return
                     }
                     self.fifoFd = openedFd
+                    self.fifoOpenedAcked = false
                     self.state = .launchingPowermetrics
                     self.stateLock.unlock()
 
@@ -354,7 +429,44 @@ final class LivePkgStreamManager {
                     }
                 }
 
-                if sawShellStarted {
+                if sawShellStarted && !sawFifoOpened {
+                    if let ackData = try? String(contentsOfFile: fifoOpenedPath, encoding: .utf8),
+                       ackData.trimmingCharacters(in: .whitespacesAndNewlines) == sessionId {
+                        sawFifoOpened = true
+                        self.stateLock.lock()
+                        var deferredFd: Int32 = -1
+                        var shouldReturnForStop = false
+                        if self.token == activeToken {
+                            self.fifoOpenedAcked = true
+                            if self.pendingFifoCloseAfterAck || self.state == .stopping {
+                                self.pendingFifoCloseAfterAck = false
+                                deferredFd = self.fifoFd
+                                self.fifoFd = -1
+                                shouldReturnForStop = true
+                            }
+                        } else {
+                            shouldReturnForStop = true
+                        }
+                        self.stateLock.unlock()
+
+                        if deferredFd >= 0 {
+                            _ = Darwin.close(deferredFd)
+                        }
+                        if shouldReturnForStop {
+                            ackSem?.signal()
+                            return
+                        }
+                    } else if let deadline = launchDeadline, Date() >= deadline {
+                        if currentState == .stopping {
+                            ackSem?.signal()
+                            return
+                        }
+                        self.failStartup(token: activeToken, reason: "Timeout menunggu konfirmasi FIFO shell.")
+                        return
+                    }
+                }
+
+                if sawFifoOpened {
                     if FileManager.default.fileExists(atPath: readyPath) {
                         self.stateLock.lock()
                         guard self.token == activeToken, self.state == .launchingPowermetrics else {
@@ -395,6 +507,7 @@ final class LivePkgStreamManager {
         let fd = fifoFd
         fifoFd = -1
         let proc = liveProcess
+        let exitSem = exitSemaphore
         let stateCb = onStateChangeCallback
         pendingFailureReason = reason
         state = .stopping
@@ -414,7 +527,14 @@ final class LivePkgStreamManager {
 
         stopQueue.async { [weak self] in
             guard let self = self else { return }
-            if let proc = proc, let exitSem = self.exitSemaphore {
+            self.stateLock.lock()
+            guard self.token == activeToken else {
+                self.stateLock.unlock()
+                return
+            }
+            self.stateLock.unlock()
+
+            if let proc = proc, let exitSem = exitSem {
                 if proc.isRunning {
                     _ = exitSem.wait(timeout: .now() + self.stopGraceTimeout)
                 }
@@ -447,7 +567,7 @@ final class LivePkgStreamManager {
 
     private func handleProcessTerminated(token activeToken: UInt64, status: Int32) {
         stateLock.lock()
-        guard token == self.token else {
+        guard self.token == activeToken else {
             stateLock.unlock()
             return
         }
@@ -467,7 +587,7 @@ final class LivePkgStreamManager {
 
     private func finalizeLifecycle(token activeToken: UInt64, targetState: LivePkgStreamState) {
         stateLock.lock()
-        guard token == self.token else {
+        guard self.token == activeToken else {
             stateLock.unlock()
             return
         }
@@ -491,6 +611,9 @@ final class LivePkgStreamManager {
         logTimer = nil
         liveProcess = nil
         exitSemaphore = nil
+        fifoAckSemaphore = nil
+        fifoOpenedAcked = false
+        pendingFifoCloseAfterAck = false
         currentRunDir = nil
         cachedSample = nil
         pendingFailureReason = nil
@@ -604,9 +727,11 @@ final class LivePkgStreamManager {
         appLstart: String,
         softLogLimitBytes: Int
     ) -> String {
+        let sessionId = (runDir as NSString).lastPathComponent.replacingOccurrences(of: "atunnercode_", with: "")
         return """
         umask 022
         RUN_DIR='\(runDir)'
+        SESSION_ID='\(sessionId)'
         FIFO_PATH="$RUN_DIR/control.fifo"
         LOG_PATH="$RUN_DIR/power.log"
         APP_PID='\(appPid)'
@@ -648,6 +773,7 @@ final class LivePkgStreamManager {
         /bin/kill -TERM "$GUARD_PID" 2>/dev/null || true
         wait "$GUARD_PID" 2>/dev/null || true
         GUARD_PID=""
+        printf '%s' "$SESSION_ID" > "$RUN_DIR/fifo_opened" || exit 1
         /usr/bin/powermetrics --samplers cpu_power -i 1500 >> "$LOG_PATH" 2>/dev/null &
         PM_PID=$!
         /bin/sleep 0.05
