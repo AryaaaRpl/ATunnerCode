@@ -25,6 +25,7 @@ Untuk rancangan jangka panjang menuju *Universal Open-Source Laptop Tuner + AI A
 | **Fase 2** | **Selesai** | **3-Layer Adaptive TDP/EPP Engine** (Intel U/P/H & AMD), **Preset Editor**, **Kalibrasi Pendingin 15 Detik**, **Battery Charge Threshold (ThinkPad `PWRMGRV` / OEM Smart Care)**, **Pitwall Telemetry UI**, & **Video Showcase (Remotion)** |
 | **Fase 3** | **Selesai** | **Privacy-First Screen Time Engine** (`GetForegroundWindow` + `GetLastInputInfo` lokal 5 detik, kategorisasi otomatis, & tab **Activity & Insights**) |
 | **Fase 4** | **Selesai** | **Gemini AI Advisor (BYOK + DPAPI + Safety Guardrails)**, **In-App GitHub Release Notifier**, **CI GitHub Actions**, [CONTRIBUTING.md](CONTRIBUTING.md), & **Lisensi MIT** ([LICENSE](LICENSE)) |
+| **v2.2.0 (Rust)** | **Selesai** | **Migrasi Windows ke Pure Rust (`Iced` + Native Win32/COM/IOCTL/PDH)**, **0 Background CLI** (`powercfg`/`sc`/`schtasks`/`netsh` dihilangkan), **AMD RyzenAdj Tier-2 Adapter**, & **Single Portable `ATunnerCode.exe`** |
 
 ---
 
@@ -42,8 +43,9 @@ Untuk rancangan jangka panjang menuju *Universal Open-Source Laptop Tuner + AI A
   - Membersihkan *Working Set*, *Standby List*, *Standby List Low Priority*, *Modified Page List*, *Combined Page List*, *System File Cache*, *Modified File Cache*, dan *Registry Cache*.
   - **Auto-Clean Background** dengan **Safe Auto-Clean SSD Mode** (mencegah *write amplification* berlebihan pada SSD).
   - **Fullscreen-Aware Toast & Custom Sound:** Saat user bermain game/menonton di mode fullscreen, popup Toast otomatis disembunyikan dan hanya memutar suara notifikasi custom tertanam (`notify.mp3`).
-- **Integrasi ThrottleStop 9.6 (Opsional Intel Tier-2 • Auto-Detect & Auto-Download)**
-  - Mengatur **Long Power PL1**, **Short Power PL2**, **Sync MMIO**, **SpeedShift Min/Max**, dan **EPP** langsung ke `ThrottleStop.ini`. Pada laptop non-Intel (AMD Ryzen), Tier-1 Windows Power & EPP tetap berjalan penuh tanpa ThrottleStop.
+- **Integrasi Tier-2 Opsional: Intel ThrottleStop & AMD RyzenAdj (Tanpa Driver Ring-0 Bawaan)**
+  - **Intel (`ThrottleStop.exe`):** Mengatur **Long Power PL1**, **Short Power PL2**, **Sync MMIO**, **SpeedShift Min/Max**, dan **EPP** langsung ke `ThrottleStop.ini` (backup `.bak`, tautan unduhan resmi terverifikasi).
+  - **AMD Ryzen (`ryzenadj.exe`):** Mengatur batas daya/termal **`STAPM` / `FAST` / `SLOW` PPT** & **`TCTL` Temp Limit** dengan *hardware-clamped safety bounds* dan eksekusi bersih (`CREATE_NO_WINDOW` + Win32 Job Object). Tanpa alat eksternal, Tier-1 Windows Power & EPP tetap berjalan penuh.
 - **Battery Charge Threshold & Smart Care (ThinkPad / OEM)**
   - **ThinkPad Native (`PWRMGRV` / Lenovo WMI):** Mengatur batas *Start/Stop Charge Threshold* (mis. `40% – 80%`) langsung ke Lenovo Power Management Driver (otomatis disembunyikan di UI jika laptop tidak mendukung kontrol hardware).
   - **Universal OEM Smart Battery Alert:** Memantau persentase baterai di background dan memberi notifikasi Toast saat baterai mencapai batas cas atas atau batas aman bawah.
@@ -69,20 +71,25 @@ Untuk rancangan jangka panjang menuju *Universal Open-Source Laptop Tuner + AI A
 > [!NOTE]
 > File binary hasil kompilasi (`ATunnerCode.exe` dan `ATunnerCode.app`) tidak disertakan di repository Git. Setelah `git clone` atau `git pull`, **jalankan skrip build terlebih dahulu** sesuai sistem operasi Anda untuk menghasilkan aplikasi versi terbaru (atau unduh rilisan siap pakai di halaman **GitHub Releases**).
 
-### Windows (`.NET Framework 4.0+`)
+### Windows (`Rust 1.92+` • Pure Rust `Iced` + Native Win32/COM)
 
-Membutuhkan Windows dengan **.NET Framework 4.0+ (`csc.exe` x64)** — tanpa perlu instalasi SDK tambahan:
+Membutuhkan **Rust stable toolchain (`1.92+`)** dengan target `x86_64-pc-windows-msvc` (CI GitHub Actions juga menghasilkan portable `ATunnerCode.exe` + `SHA256SUMS.txt` otomatis pada setiap push ke `main`):
 
-```bat
-cd ATunnerCode
-build.bat
+```powershell
+cargo build --workspace --release
 ```
 
-Atau jika `ATunnerCode.exe` sedang berjalan, tentukan nama output alternatif (tetap menyertakan `app.ico` dan `app.manifest` UAC):
+Output binary portable tunggal (dengan ikon `assets/windows/app.ico`, manifest UAC `requireAdministrator` + `PerMonitorV2`, dan audio tertanam):
 
-```bat
-cd ATunnerCode
-build.bat ..\ATunnerCode_Updated.exe
+```powershell
+.\target\release\ATunnerCode.exe
+```
+
+Verifikasi kualitas lokal:
+
+```powershell
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
 ```
 
 ### macOS (`Sequoia / Ventura+` • SwiftUI Native)
@@ -107,7 +114,7 @@ ATunnerCode dirancang dengan prinsip transparansi penuh agar pengguna dan penguj
 
 - **Mengapa Meminta Izin Administrator (`UAC`):**
   1. Memanggil `NtSetSystemInformation` dan mengaktifkan privilege memori (`SeProfileSingleProcessPrivilege`, `SeIncreaseQuotaPrivilege`, `SeDebugPrivilege`) untuk membersihkan cache RAM Windows.
-  2. Membaca/mengatur skema daya (`powercfg` / `PowerSchemes` Registry), mengatur Charge Threshold ThinkPad (`PWRMGRV`), menonaktifkan service opsional (`DiagTrack`, `SysMain`), dan membaca metrik kesehatan SSD (`MSFT_StorageReliabilityCounter`).
+  2. Membaca/mengatur skema daya lewat native Win32 `PowerProf` API (tanpa spawn `powercfg.exe`), mengatur Charge Threshold ThinkPad (`PWRMGRV`), menonaktifkan service opsional (`DiagTrack`, `SysMain`) via SCM API, dan membaca metrik kesehatan baterai/SSD (`IOCTL` / `MSFT_StorageReliabilityCounter`).
 - **Apa yang TIDAK Dilakukan Aplikasi:**
   - Tidak memasang driver kernel Ring-0 pihak ketiga secara diam-diam.
   - Tidak mengirim data telemetri, tidak ada keylogger, dan tidak ada pengambilan layar.
