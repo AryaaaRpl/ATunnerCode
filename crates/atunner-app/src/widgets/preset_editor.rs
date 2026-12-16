@@ -48,29 +48,51 @@ pub fn view<'a, Message: Clone + 'a>(
     };
 
     let row_power = row![
-        field_input(pl1_label, &draft.pl1, move |v| on_field(PresetField::Pl1, v)),
-        field_input(pl2_label, &draft.pl2, move |v| on_field(PresetField::Pl2, v)),
+        field_input(
+            pl1_label,
+            &draft.pl1,
+            move |v| on_field(PresetField::Pl1, v),
+            on_save.clone(),
+        ),
+        field_input(
+            pl2_label,
+            &draft.pl2,
+            move |v| on_field(PresetField::Pl2, v),
+            on_save.clone(),
+        ),
     ]
     .spacing(12);
 
     let row_mid = if draft.is_amd {
         row![
-            field_input("TCTL Temp Limit (70–98 °C)", &draft.tctl_c, move |v| {
-                on_field(PresetField::TctlC, v)
-            }),
-            field_input("Windows EPP (0–100%)", &draft.win_epp, move |v| {
-                on_field(PresetField::WinEpp, v)
-            }),
+            field_input(
+                "TCTL Temp Limit (70–98 °C)",
+                &draft.tctl_c,
+                move |v| on_field(PresetField::TctlC, v),
+                on_save.clone(),
+            ),
+            field_input(
+                "Windows EPP (0–100%)",
+                &draft.win_epp,
+                move |v| on_field(PresetField::WinEpp, v),
+                on_save.clone(),
+            ),
         ]
         .spacing(12)
     } else {
         row![
-            field_input("SpeedShift Min (1–60x)", &draft.sst_min, move |v| {
-                on_field(PresetField::SstMin, v)
-            }),
-            field_input("SpeedShift Max (1–60x)", &draft.sst_max, move |v| {
-                on_field(PresetField::SstMax, v)
-            }),
+            field_input(
+                "SpeedShift Min (1–60x)",
+                &draft.sst_min,
+                move |v| on_field(PresetField::SstMin, v),
+                on_save.clone(),
+            ),
+            field_input(
+                "SpeedShift Max (1–60x)",
+                &draft.sst_max,
+                move |v| on_field(PresetField::SstMax, v),
+                on_save.clone(),
+            ),
         ]
         .spacing(12)
     };
@@ -79,12 +101,18 @@ pub fn view<'a, Message: Clone + 'a>(
 
     if !draft.is_amd {
         let row_epp = row![
-            field_input("ThrottleStop EPP (0–255)", &draft.ts_epp, move |v| {
-                on_field(PresetField::TsEpp, v)
-            }),
-            field_input("Windows EPP (0–100%)", &draft.win_epp, move |v| {
-                on_field(PresetField::WinEpp, v)
-            }),
+            field_input(
+                "ThrottleStop EPP (0–255)",
+                &draft.ts_epp,
+                move |v| on_field(PresetField::TsEpp, v),
+                on_save.clone(),
+            ),
+            field_input(
+                "Windows EPP (0–100%)",
+                &draft.win_epp,
+                move |v| on_field(PresetField::WinEpp, v),
+                on_save.clone(),
+            ),
         ]
         .spacing(12);
         fields = fields.push(row_epp);
@@ -115,7 +143,9 @@ pub fn view<'a, Message: Clone + 'a>(
                     .size(16)
                     .color(theme::TEXT_PRIMARY),
                 space::horizontal(),
-                text("Esc untuk batal").size(11).color(theme::TEXT_MUTED),
+                text("Enter simpan • Esc batal")
+                    .size(11)
+                    .color(theme::TEXT_MUTED),
             ]
             .align_y(Alignment::Center),
             text(
@@ -145,11 +175,13 @@ fn field_input<'a, Message: Clone + 'a>(
     label: &'a str,
     value: &'a str,
     on_input: impl Fn(String) -> Message + 'a,
+    on_submit: Message,
 ) -> Element<'a, Message> {
     column![
         text(label).size(11.5).color(theme::TEXT_SECONDARY),
         text_input("", value)
             .on_input(on_input)
+            .on_submit(on_submit)
             .padding([7, 10])
             .size(12.5)
             .style(theme::dark_text_input),

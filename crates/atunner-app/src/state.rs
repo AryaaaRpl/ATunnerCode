@@ -392,6 +392,7 @@ pub struct UiState {
     pub battery_form: BatteryForm,
     pub health_report: Option<HealthReport>,
     pub health_loading: bool,
+    pub health_show_progress: bool,
     pub screen_time_today: ScreenTimeTodayView,
     pub screen_time_7d: ScreenTimeSummary,
     pub activity_ai: ActivityAiForm,

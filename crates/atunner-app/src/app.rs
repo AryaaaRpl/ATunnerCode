@@ -136,6 +136,7 @@ impl App {
             battery_form,
             health_report: None,
             health_loading: true,
+            health_show_progress: false,
             screen_time_today,
             screen_time_7d,
             activity_ai,
@@ -385,15 +386,29 @@ impl App {
 
             Message::HealthLoaded(res) => {
                 self.state.health_loading = false;
-                self.state.is_busy = false;
+                let show_progress = std::mem::take(&mut self.state.health_show_progress);
+                if show_progress {
+                    self.state.is_busy = false;
+                }
                 match res {
                     Ok(rep) => {
                         self.state.health_report = Some(rep);
-                        self.finish_progress("Pemindaian kesehatan sistem selesai!", theme::ACCENT_GREEN)
+                        if show_progress {
+                            self.finish_progress(
+                                "Pemindaian kesehatan sistem selesai!",
+                                theme::ACCENT_GREEN,
+                            )
+                        } else {
+                            Task::none()
+                        }
                     }
                     Err(e) => {
                         self.log(format!("Gagal memindai kesehatan sistem: {e}"));
-                        self.finish_progress(format!("Gagal: {e}"), theme::ACCENT_RED)
+                        if show_progress {
+                            self.finish_progress(format!("Gagal: {e}"), theme::ACCENT_RED)
+                        } else {
+                            Task::none()
+                        }
                     }
                 }
             }
@@ -1172,13 +1187,18 @@ impl App {
 
             // ==================== HEALTH & BATTERY ====================
             Message::RefreshHealth(show_progress) => {
-                self.state.health_loading = true;
                 if show_progress {
+                    if self.state.is_busy {
+                        self.log("Proses lain sedang berjalan, harap tunggu sebentar...");
+                        return Task::none();
+                    }
+                    self.state.health_show_progress = true;
                     self.begin_progress(
                         "Memindai kesehatan hardware, Battery IOCTL, SMART & service...",
                         theme::ACCENT_BLUE,
                     );
                 }
+                self.state.health_loading = true;
                 Task::batch([
                     spawn_health_scan(Arc::clone(&self.service)),
                     spawn_battery_threshold_detect(Arc::clone(&self.service)),

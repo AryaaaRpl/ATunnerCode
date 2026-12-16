@@ -47,3 +47,24 @@
 - **Risks**:
   - `win_window::apply_dark_titlebar_by_title` looks up the window HWND by exact title (`MAIN_WINDOW_TITLE`) on `WindowOpened`; if another window shares that exact title, it could receive the DWM dark-mode attribute instead (harmless visual-only attribute).
   - Release build LTO compile time is ~10 min cold on 4C/8T laptops; GitHub Actions `Swatinem/rust-cache@v2` mitigates subsequent CI runs.
+
+---
+
+## 4. Stage 4 QA Fix Addendum (NEX-11)
+
+Addressed all 3 defects from `docs/05-qa-audit.md` (`NEX-10`):
+
+1. **[P1] Toast DPI 125–150% Off-Screen** (`crates/atunner-app/src/win_window.rs`, `crates/atunner-app/Cargo.toml`):
+   - Enabled `Win32_Graphics_Gdi` + `Win32_UI_HiDpi` features; queried primary monitor DPI via `MonitorFromPoint(MONITOR_DEFAULTTOPRIMARY)` + `GetDpiForMonitor(MDT_EFFECTIVE_DPI)` (fallback `GetDpiForSystem() / 96.0`, clamped `>= 1.0`).
+   - Added pure `work_area_bottom_right_logical(...)` dividing `SPI_GETWORKAREA` physical px by DPI scale before subtracting logical `win_w`/`win_h` + `14.0` margin.
+   - Added 2 unit tests covering `1.0`, `1.25`, `1.50` scaling bounds, exact logical coordinates, and invalid-scale clamping.
+2. **[P2] Startup `HealthLoaded` Busy Race** (`crates/atunner-app/src/state.rs`, `crates/atunner-app/src/app.rs`):
+   - Added `UiState::health_show_progress: bool` (default `false`, set `true` only on manual `Message::RefreshHealth(true)` after busy guard).
+   - `Message::HealthLoaded` only clears `is_busy` and calls `finish_progress(...)` when `health_show_progress` was `true`.
+3. **[P3] Preset Editor Modal Enter Submit** (`crates/atunner-app/src/widgets/preset_editor.rs`):
+   - Wired `.on_submit(on_save.clone())` on every `field_input` and updated header hint to `Enter simpan • Esc batal`.
+
+### Re-Verification
+- `cargo clippy --workspace --all-targets -- -D warnings`: **PASS** (0 warnings, 0 errors).
+- `cargo test --workspace`: **PASS — 37/37 tests passed** (`atunner-app`: 4, `atunner-cli`: 2, `atunner-core`: 24, `atunner-sys-win`: 7).
+- `cargo build --workspace --release`: **PASS** → `target/release/ATunnerCode.exe` (`11,831,808` bytes), SHA256 `a045129588b68c5660e46fb5c402c2a66798dc8c18801529d70eba978572750c`.

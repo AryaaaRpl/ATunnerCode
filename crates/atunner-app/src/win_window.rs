@@ -1,4 +1,61 @@
-//! Windows-specific window helpers: immersive dark titlebar + primary work-area geometry.
+//! Windows-specific window helpers: immersive dark titlebar + DPI-aware primary work-area geometry.
+
+const TOAST_MARGIN_LOGICAL: f32 = 14.0;
+const TOAST_MIN_INSET_LOGICAL: f32 = 8.0;
+
+/// Compute logical bottom-right window coordinates from physical work-area RECT pixels
+/// and a DPI scale factor (`>= 1.0`).
+///
+/// Under `PerMonitorV2`, `SPI_GETWORKAREA` returns physical pixels, while
+/// `iced::window::Position::Specific(Point)` converts into `winit::dpi::LogicalPosition`.
+pub fn work_area_bottom_right_logical(
+    left_px: i32,
+    top_px: i32,
+    right_px: i32,
+    bottom_px: i32,
+    dpi_scale: f32,
+    win_w: f32,
+    win_h: f32,
+) -> (f32, f32) {
+    let scale = if dpi_scale.is_finite() {
+        dpi_scale.max(1.0)
+    } else {
+        1.0
+    };
+    let left = left_px as f32 / scale;
+    let top = top_px as f32 / scale;
+    let right = right_px as f32 / scale;
+    let bottom = bottom_px as f32 / scale;
+
+    let x = (right - win_w - TOAST_MARGIN_LOGICAL).max(left + TOAST_MIN_INSET_LOGICAL);
+    let y = (bottom - win_h - TOAST_MARGIN_LOGICAL).max(top + TOAST_MIN_INSET_LOGICAL);
+    (x, y)
+}
+
+#[cfg(windows)]
+fn primary_monitor_dpi_scale() -> f32 {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTOPRIMARY};
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForSystem, MDT_EFFECTIVE_DPI};
+
+    let mut dpi_x: u32 = 0;
+    let mut dpi_y: u32 = 0;
+    let monitor = unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) };
+    let dpi = if !monitor.is_invalid()
+        && unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) }.is_ok()
+        && dpi_x > 0
+    {
+        dpi_x
+    } else {
+        unsafe { GetDpiForSystem() }
+    };
+
+    if dpi > 0 {
+        (dpi as f32 / 96.0).max(1.0)
+    } else {
+        1.0
+    }
+}
 
 #[cfg(windows)]
 pub fn primary_work_area_bottom_right(win_w: f32, win_h: f32) -> (f32, f32) {
@@ -18,9 +75,16 @@ pub fn primary_work_area_bottom_right(win_w: f32, win_h: f32) -> (f32, f32) {
         .is_ok()
     };
     if ok {
-        let x = (rect.right as f32 - win_w - 14.0).max(rect.left as f32 + 8.0);
-        let y = (rect.bottom as f32 - win_h - 14.0).max(rect.top as f32 + 8.0);
-        (x, y)
+        let scale = primary_monitor_dpi_scale();
+        work_area_bottom_right_logical(
+            rect.left,
+            rect.top,
+            rect.right,
+            rect.bottom,
+            scale,
+            win_w,
+            win_h,
+        )
     } else {
         (1200.0, 620.0)
     }
@@ -58,3 +122,64 @@ pub fn apply_dark_titlebar_by_title(title: &str) {
 
 #[cfg(not(windows))]
 pub fn apply_dark_titlebar_by_title(_title: &str) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TOAST_W: f32 = 388.0;
+    const TOAST_H: f32 = 114.0;
+
+    #[test]
+    fn toast_position_stays_inside_1080p_work_area_at_100_125_150_dpi() {
+        let (left_px, top_px, right_px, bottom_px) = (0, 0, 1920, 1040);
+
+        for scale in [1.0_f32, 1.25, 1.50] {
+            let (x, y) = work_area_bottom_right_logical(
+                left_px, top_px, right_px, bottom_px, scale, TOAST_W, TOAST_H,
+            );
+            let logical_w = right_px as f32 / scale;
+            let logical_h = bottom_px as f32 / scale;
+
+            assert!(
+                x >= 0.0 && x <= logical_w - TOAST_W,
+                "scale={scale}: logical x={x} out of [0, {}]",
+                logical_w - TOAST_W
+            );
+            assert!(
+                y >= 0.0 && y <= logical_h - TOAST_H,
+                "scale={scale}: logical y={y} out of [0, {}]",
+                logical_h - TOAST_H
+            );
+
+            // Physical right/bottom edges must remain strictly inside physical work area.
+            assert!((x + TOAST_W) * scale <= right_px as f32);
+            assert!((y + TOAST_H) * scale <= bottom_px as f32);
+        }
+    }
+
+    #[test]
+    fn toast_position_exact_logical_values_and_invalid_scale_clamp() {
+        // 1080p @ 150%: 1920/1.5 = 1280, 1040/1.5 = 693.333...
+        let (x150, y150) =
+            work_area_bottom_right_logical(0, 0, 1920, 1040, 1.50, TOAST_W, TOAST_H);
+        assert!((x150 - 878.0).abs() < 0.01);
+        assert!((y150 - (1040.0 / 1.50 - 114.0 - 14.0)).abs() < 0.01);
+
+        // 1080p @ 125%: 1920/1.25 = 1536, 1040/1.25 = 832
+        let (x125, y125) =
+            work_area_bottom_right_logical(0, 0, 1920, 1040, 1.25, TOAST_W, TOAST_H);
+        assert!((x125 - 1134.0).abs() < 0.01);
+        assert!((y125 - 704.0).abs() < 0.01);
+
+        // Invalid/sub-1.0 DPI scale clamps safely to 1.0
+        assert_eq!(
+            work_area_bottom_right_logical(0, 0, 1920, 1040, 0.5, TOAST_W, TOAST_H),
+            work_area_bottom_right_logical(0, 0, 1920, 1040, 1.0, TOAST_W, TOAST_H)
+        );
+        assert_eq!(
+            work_area_bottom_right_logical(0, 0, 1920, 1040, f32::NAN, TOAST_W, TOAST_H),
+            work_area_bottom_right_logical(0, 0, 1920, 1040, 1.0, TOAST_W, TOAST_H)
+        );
+    }
+}
