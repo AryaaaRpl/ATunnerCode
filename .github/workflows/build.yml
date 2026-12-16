@@ -6,28 +6,62 @@ on:
   pull_request:
     branches: [ main ]
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
-  build:
+  build-windows:
     runs-on: windows-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Compile ATunnerCode.exe via .NET Framework csc.exe
-        shell: cmd
-        run: |
-          cd ATunnerCode
-          build.bat
+      - name: Install Rust toolchain (stable + clippy)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
-      - name: Verify Self-Test CLI
-        shell: powershell
-        run: |
-          if (-not (Test-Path "ATunnerCode.exe")) { throw "ATunnerCode.exe not produced" }
-          Write-Host "Build verified: $((Get-Item ATunnerCode.exe).Length) bytes"
+      - name: Cache Cargo registry and target
+        uses: Swatinem/rust-cache@v2
 
-      - name: Upload Artifact
+      - name: Clippy lint check (deny warnings)
+        shell: pwsh
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run unit and ABI tests
+        shell: pwsh
+        run: cargo test --workspace --verbose
+
+      - name: Build Release binary
+        shell: pwsh
+        run: cargo build --workspace --release
+
+      - name: Verify ATunnerCode.exe, CLI self-test & SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $exe = "target/release/ATunnerCode.exe"
+          if (-not (Test-Path $exe)) {
+            throw "Release binary $exe was not produced"
+          }
+          $size = (Get-Item $exe).Length
+          Write-Host "Build verified: $exe ($size bytes)"
+
+          $out = & $exe --self-test | Out-String
+          Write-Host $out
+          if ($LASTEXITCODE -ne 0 -or $out -notmatch "App: ATunnerCode") {
+            throw "CLI --self-test failed (exit=$LASTEXITCODE)"
+          }
+
+          $hash = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  ATunnerCode.exe" | Set-Content -Path "SHA256SUMS.txt" -Encoding ascii
+          Copy-Item $exe "ATunnerCode.exe" -Force
+          Get-Content "SHA256SUMS.txt"
+
+      - name: Upload Release Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: ATunnerCode-win-x64
-          path: ATunnerCode.exe
+          path: |
+            ATunnerCode.exe
+            SHA256SUMS.txt

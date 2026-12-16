@@ -1,4 +1,5 @@
 # Binaries & build outputs
+/target
 *.exe
 !WinMemoryCleaner.exe
 *.pdb
