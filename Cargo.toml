@@ -4,6 +4,7 @@ members = [
     "crates/atunner-core",
     "crates/atunner-sys-win",
     "crates/atunner-cli",
+    "crates/atunner-app",
 ]
 
 [workspace.package]
@@ -31,14 +32,13 @@ bitflags = { version = "2.13.2", features = ["serde"] }
 base64 = "0.23.1"
 url = "2.5.9"
 windows = "0.101.0"
-# Pinned frontend deps (uncomment when adding crates/atunner-app to workspace members):
-# atunner-cli = { path = "crates/atunner-cli" }
-# iced = { version = "0.14.0", default-features = false, features = ["wgpu", "tiny-skia", "crisp", "canvas", "tokio", "svg"] }
-# tray-icon = { version = "0.28.0", default-features = false }
-# muda = { version = "0.22.2", default-features = false }
-# rodio = { version = "0.23.0", default-features = false, features = ["playback", "mp3"] }
-# rfd = { version = "0.18.0", default-features = false }
-# winresource = "0.1.34"
+atunner-cli = { path = "crates/atunner-cli" }
+iced = { version = "0.14.0", default-features = false, features = ["wgpu", "tiny-skia", "crisp", "canvas", "tokio", "svg"] }
+tray-icon = { version = "0.28.0", default-features = false }
+muda = { version = "0.22.2", default-features = false }
+rodio = { version = "0.23.0", default-features = false, features = ["playback", "mp3"] }
+rfd = { version = "0.18.0", default-features = false }
+winresource = "0.1.34"
 
 [profile.release]
 opt-level = "s"

@@ -1,0 +1,37 @@
+[package]
+name = "atunner-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "ATunnerCode"
+path = "src/main.rs"
+
+[dependencies]
+atunner-core.workspace = true
+atunner-sys-win.workspace = true
+atunner-cli.workspace = true
+iced.workspace = true
+tray-icon.workspace = true
+muda.workspace = true
+rodio.workspace = true
+rfd.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tracing-appender.workspace = true
+chrono.workspace = true
+directories.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource.workspace = true

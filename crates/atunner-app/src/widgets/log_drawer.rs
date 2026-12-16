@@ -1,0 +1,82 @@
+//! Collapsible bottom log strip and scrollable ring-buffer viewer.
+
+use std::collections::VecDeque;
+
+use iced::widget::{button, column, container, row, scrollable, text};
+use iced::{Alignment, Element, Font, Length};
+
+use crate::theme;
+
+pub const MAX_LOG_LINES: usize = 250;
+
+pub fn view<'a, Message: Clone + 'a>(
+    logs: &'a VecDeque<String>,
+    expanded: bool,
+    on_toggle: Message,
+    on_clear: Message,
+) -> Element<'a, Message> {
+    let latest = logs
+        .back()
+        .map(String::as_str)
+        .unwrap_or("Siap — memantau sistem di background.");
+
+    let header = row![
+        text(latest)
+            .size(11.5)
+            .color(theme::TEXT_SECONDARY)
+            .width(Length::Fill),
+        button(
+            text(if expanded { "Sembunyikan Log" } else { "Tampilkan Log" })
+                .size(11.5)
+                .color(theme::ACCENT_BLUE),
+        )
+        .padding([2, 8])
+        .style(theme::ghost_button)
+        .on_press(on_toggle),
+        button(text("Bersihkan").size(11.5).color(theme::TEXT_MUTED))
+            .padding([2, 8])
+            .style(theme::ghost_button)
+            .on_press(on_clear),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+
+    let mut root = column![header].spacing(6);
+
+    if expanded {
+        let mut lines = column![].spacing(2).width(Length::Fill);
+        if logs.is_empty() {
+            lines = lines.push(
+                text("Belum ada catatan log pada sesi ini.")
+                    .size(11)
+                    .font(Font::MONOSPACE)
+                    .color(theme::TEXT_MUTED),
+            );
+        } else {
+            for line in logs {
+                lines = lines.push(
+                    text(line)
+                        .size(11)
+                        .font(Font::MONOSPACE)
+                        .color(theme::TEXT_SECONDARY),
+                );
+            }
+        }
+        let log_box = container(
+            scrollable(lines)
+                .height(Length::Fixed(104.0))
+                .style(theme::dark_scrollable),
+        )
+        .width(Length::Fill)
+        .padding([6, 10])
+        .style(theme::inset_box_style);
+
+        root = root.push(log_box);
+    }
+
+    container(root)
+        .width(Length::Fill)
+        .padding([6, 20])
+        .style(theme::topbar_style)
+        .into()
+}

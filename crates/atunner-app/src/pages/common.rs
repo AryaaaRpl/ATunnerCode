@@ -1,0 +1,162 @@
+//! Shared Clean Slate Dark page primitives (cards, toggles, progress bars, inputs).
+
+use iced::widget::{column, container, row, text, text_input, toggler};
+use iced::{Alignment, Color, Element, Font, Length};
+
+use crate::theme;
+
+pub fn page_header<'a, Message: 'a>(
+    title: impl Into<String>,
+    subtitle: impl Into<String>,
+) -> Element<'a, Message> {
+    column![
+        text(title.into()).size(19.5).color(theme::TEXT_PRIMARY),
+        text(subtitle.into())
+            .size(12.2)
+            .color(theme::TEXT_SECONDARY),
+    ]
+    .spacing(4)
+    .into()
+}
+
+pub fn group_card<'a, Message: 'a>(
+    title: &'a str,
+    content: Element<'a, Message>,
+) -> Element<'a, Message> {
+    container(
+        column![
+            text(title).size(14).color(theme::TEXT_PRIMARY),
+            content,
+        ]
+        .spacing(12)
+        .width(Length::Fill),
+    )
+    .width(Length::Fill)
+    .padding([16, 18])
+    .style(theme::card_style)
+    .into()
+}
+
+pub fn divider<'a, Message: 'a>() -> Element<'a, Message> {
+    container(text("").size(1))
+        .width(Length::Fill)
+        .height(Length::Fixed(1.0))
+        .style(theme::divider_style)
+        .into()
+}
+
+pub fn hw_chip<'a, Message: 'a>(label: impl Into<String>) -> Element<'a, Message> {
+    container(
+        text(label.into())
+            .size(11.2)
+            .color(theme::TEXT_SECONDARY),
+    )
+    .padding([4, 9])
+    .style(theme::chip_style)
+    .into()
+}
+
+pub fn progress_bar<'a, Message: 'a>(
+    ratio: f32,
+    color: Color,
+    height: f32,
+) -> Element<'a, Message> {
+    let clamped = ratio.clamp(0.0, 1.0);
+    let fill_units = (clamped * 1000.0).round() as u16;
+    let rem_units = 1000u16.saturating_sub(fill_units);
+
+    let mut track_row = row![].height(Length::Fixed(height)).width(Length::Fill);
+    if fill_units > 0 {
+        track_row = track_row.push(
+            container(text("").size(1))
+                .width(Length::FillPortion(fill_units))
+                .height(Length::Fill)
+                .style(theme::fill_bar_style(color)),
+        );
+    }
+    if rem_units > 0 {
+        track_row = track_row.push(
+            container(text("").size(1))
+                .width(Length::FillPortion(rem_units))
+                .height(Length::Fill),
+        );
+    }
+
+    container(track_row)
+        .width(Length::Fill)
+        .height(Length::Fixed(height))
+        .style(theme::track_style)
+        .into()
+}
+
+pub fn toggle_row<'a, Message: Clone + 'a>(
+    title: &'a str,
+    desc: &'a str,
+    checked: bool,
+    on_toggle: impl Fn(bool) -> Message + 'a,
+    is_last: bool,
+) -> Element<'a, Message> {
+    let label = column![
+        text(title).size(12.8).color(theme::TEXT_PRIMARY),
+        text(desc).size(11.4).color(theme::TEXT_SECONDARY),
+    ]
+    .spacing(2)
+    .width(Length::Fill);
+
+    let control = toggler(checked)
+        .on_toggle(on_toggle)
+        .size(20.0)
+        .style(theme::dark_toggler);
+
+    let r = row![label, control]
+        .spacing(16)
+        .align_y(Alignment::Center)
+        .width(Length::Fill);
+
+    if is_last {
+        r.into()
+    } else {
+        column![r, divider()].spacing(10).into()
+    }
+}
+
+pub fn setting_label<'a, Message: 'a>(title: &'a str, desc: &'a str) -> Element<'a, Message> {
+    column![
+        text(title).size(12.8).color(theme::TEXT_PRIMARY),
+        text(desc).size(11.4).color(theme::TEXT_SECONDARY),
+    ]
+    .spacing(2)
+    .width(Length::Fill)
+    .into()
+}
+
+pub fn labeled_input<'a, Message: Clone + 'a>(
+    label: &'a str,
+    value: &'a str,
+    placeholder: &'a str,
+    on_input: impl Fn(String) -> Message + 'a,
+) -> Element<'a, Message> {
+    column![
+        text(label).size(11.5).color(theme::TEXT_SECONDARY),
+        text_input(placeholder, value)
+            .on_input(on_input)
+            .padding([7, 10])
+            .size(12.5)
+            .style(theme::dark_text_input),
+    ]
+    .spacing(4)
+    .width(Length::Fill)
+    .into()
+}
+
+pub fn tabular_text<'a, Message: 'a>(
+    content: impl Into<String>,
+    size: f32,
+    color: Color,
+) -> Element<'a, Message> {
+    text(content.into())
+        .size(size)
+        .font(Font::MONOSPACE)
+        .color(color)
+        .into()
+}
