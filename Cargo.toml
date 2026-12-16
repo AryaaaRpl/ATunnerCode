@@ -8,7 +8,7 @@ members = [
 ]
 
 [workspace.package]
-version = "2.2.0"
+version = "2.2.0-alpha.10"
 edition = "2021"
 rust-version = "1.92"
 license = "MIT"
@@ -33,7 +33,7 @@ base64 = "0.23.1"
 url = "2.5.9"
 windows = "0.101.0"
 atunner-cli = { path = "crates/atunner-cli" }
-iced = { version = "0.14.0", default-features = false, features = ["wgpu", "tiny-skia", "crisp", "canvas", "tokio", "svg"] }
+iced = { version = "0.14.0", default-features = false, features = ["wgpu", "tiny-skia", "crisp", "canvas", "tokio", "svg", "advanced"] }
 tray-icon = { version = "0.28.0", default-features = false }
 muda = { version = "0.22.2", default-features = false }
 rodio = { version = "0.23.0", default-features = false, features = ["playback", "mp3"] }

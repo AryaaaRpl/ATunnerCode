@@ -15,6 +15,7 @@ use windows::Win32::System::Performance::{
 use windows::Win32::System::Power::{
     CallNtPowerInformation, GetSystemPowerStatus, ProcessorInformation, SYSTEM_POWER_STATUS,
 };
+use windows::Win32::System::SystemInformation::{GetSystemInfo, SYSTEM_INFO};
 use windows::Win32::System::Threading::GetSystemTimes;
 
 use crate::battery_ioctl::query_battery_power_draw_w;
@@ -72,13 +73,15 @@ impl TelemetryBackend for WinTelemetryBackend {
         let mut sps = SYSTEM_POWER_STATUS::default();
         unsafe { GetSystemPowerStatus(&mut sps) }
             .map_err(|e| AppError::platform("GetSystemPowerStatus", e.to_string()))?;
+        let has_battery = (sps.BatteryFlag & 128) == 0 && sps.BatteryLifePercent <= 100;
         Ok(SystemPowerStatus {
             is_on_ac: sps.ACLineStatus == 1,
-            battery_percent: if sps.BatteryLifePercent <= 100 {
+            battery_percent: if has_battery {
                 sps.BatteryLifePercent
             } else {
-                100
+                0
             },
+            has_battery,
         })
     }
 
@@ -96,9 +99,9 @@ impl TelemetryBackend for WinTelemetryBackend {
     }
 
     fn processor_power_info(&self) -> Result<ProcessorPowerInfo> {
-        let count = std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(1);
+        let mut sys_info = SYSTEM_INFO::default();
+        unsafe { GetSystemInfo(&mut sys_info) };
+        let count = (sys_info.dwNumberOfProcessors as usize).max(1);
         let mut infos = vec![ProcessorPowerInformation::default(); count];
         let buf_len = (count * size_of::<ProcessorPowerInformation>()) as u32;
 

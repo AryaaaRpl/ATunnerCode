@@ -134,9 +134,11 @@ impl TweaksBackend for WinTweaksBackend {
         let mut needed = 0u32;
         let _ = unsafe { QueryServiceConfigW(svc, None, 0, &mut needed) };
         let start_mode = if needed > 0 && needed < 65_536 {
-            let mut buf = vec![0u8; needed as usize];
+            let mut buf = vec![0u64; (needed as usize).div_ceil(std::mem::size_of::<u64>()).max(1)];
+            let buf_bytes = (buf.len() * std::mem::size_of::<u64>()) as u32;
             let cfg_ptr = buf.as_mut_ptr().cast::<QUERY_SERVICE_CONFIGW>();
-            if unsafe { QueryServiceConfigW(svc, Some(cfg_ptr), needed, &mut needed) }.is_ok() {
+            if unsafe { QueryServiceConfigW(svc, Some(cfg_ptr), buf_bytes, &mut needed) }.is_ok()
+            {
                 let start_type = unsafe { (*cfg_ptr).dwStartType };
                 if start_type == SERVICE_DISABLED {
                     Some(ServiceStartMode::Disabled)
@@ -228,18 +230,28 @@ impl TweaksBackend for WinTweaksBackend {
     }
 
     fn list_active_tcp_interfaces(&self) -> Result<Vec<String>> {
+        fn has_active_ip(val: Option<String>) -> bool {
+            val.is_some_and(|raw| {
+                raw.split(|c: char| c == ',' || c.is_whitespace() || c == '\0')
+                    .map(str::trim)
+                    .any(|ip| !ip.is_empty() && ip != "0.0.0.0" && ip != "::")
+            })
+        }
+
         let subkeys = reg_enum_subkeys(RegHive::LocalMachine, TCP_INTERFACES_BASE)?;
         let mut active = Vec::new();
         for sub in subkeys {
             let full = format!(r"{}\{}", TCP_INTERFACES_BASE, sub);
-            let has_dhcp = reg_read_string(RegHive::LocalMachine, &full, "DhcpIPAddress")
-                .ok()
-                .flatten()
-                .is_some();
-            let has_static = reg_read_string(RegHive::LocalMachine, &full, "IPAddress")
-                .ok()
-                .flatten()
-                .is_some();
+            let has_dhcp = has_active_ip(
+                reg_read_string(RegHive::LocalMachine, &full, "DhcpIPAddress")
+                    .ok()
+                    .flatten(),
+            );
+            let has_static = has_active_ip(
+                reg_read_string(RegHive::LocalMachine, &full, "IPAddress")
+                    .ok()
+                    .flatten(),
+            );
             if has_dhcp || has_static {
                 active.push(sub);
             }

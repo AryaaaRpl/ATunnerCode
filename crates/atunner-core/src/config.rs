@@ -2,10 +2,13 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use directories::BaseDirs;
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
+
+static ATOMIC_NONCE: AtomicU64 = AtomicU64::new(0);
 
 use crate::error::{AppError, Result};
 use crate::memory::MemoryArea;
@@ -178,7 +181,36 @@ impl AppSettings {
     }
 }
 
-/// Writes UTF-8 JSON atomically (`<path>.tmp.<pid>.<nonce>` -> `sync_all` -> atomic replace/rename).
+/// Quarantines a corrupt JSON file to `<filename>.corrupt.<unix_ts>.<nonce>` for diagnostics.
+pub fn quarantine_corrupt_file(path: &Path) {
+    if !path.exists() {
+        return;
+    }
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let nonce = ATOMIC_NONCE.fetch_add(1, Ordering::Relaxed);
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("state.json");
+    let quarantine = path.with_file_name(format!("{}.corrupt.{}.{}", file_name, ts, nonce));
+    match fs::rename(path, &quarantine) {
+        Ok(()) => warn!(
+            src = %path.display(),
+            dst = %quarantine.display(),
+            "Quarantined corrupt JSON file"
+        ),
+        Err(e) => warn!(
+            src = %path.display(),
+            error = %e,
+            "Failed to quarantine corrupt JSON file"
+        ),
+    }
+}
+
+/// Writes UTF-8 JSON atomically (`<path>.tmp.<pid>.<nanos>.<nonce>` -> `sync_all` -> atomic replace/rename).
 pub fn atomic_write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -190,11 +222,12 @@ pub fn atomic_write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.subsec_nanos())
         .unwrap_or(0);
+    let nonce = ATOMIC_NONCE.fetch_add(1, Ordering::Relaxed);
     let file_name = path
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("state.json");
-    let tmp_path = path.with_file_name(format!("{}.tmp.{}.{}", file_name, pid, nanos));
+    let tmp_path = path.with_file_name(format!("{}.tmp.{}.{}.{}", file_name, pid, nanos, nonce));
 
     {
         let mut f = File::create(&tmp_path)?;
@@ -209,12 +242,18 @@ pub fn atomic_write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
 fn replace_file_atomic(tmp_path: &Path, target_path: &Path) -> Result<()> {
     #[cfg(windows)]
     {
-        // std::fs::rename on Windows fails if target already exists; MoveFileExW(MOVEFILE_REPLACE_EXISTING)
-        // or remove+rename handles overwrite atomically when same volume.
+        // std::fs::rename on Windows fails if target already exists; use a unique backup
+        // swap fallback when rename cannot overwrite directly.
         if let Err(first_err) = fs::rename(tmp_path, target_path) {
             if target_path.exists() {
-                // Backup swap fallback if rename doesn't overwrite directly.
-                let backup = target_path.with_extension("json.prev");
+                let pid = std::process::id();
+                let nonce = ATOMIC_NONCE.fetch_add(1, Ordering::Relaxed);
+                let file_name = target_path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("state.json");
+                let backup =
+                    target_path.with_file_name(format!("{}.prev.{}.{}", file_name, pid, nonce));
                 let _ = fs::remove_file(&backup);
                 fs::rename(target_path, &backup)?;
                 if let Err(e) = fs::rename(tmp_path, target_path) {
@@ -369,10 +408,26 @@ pub fn load_or_migrate_settings(
     secrets: &dyn SecretStore,
 ) -> Result<AppSettings> {
     if paths.settings_path.exists() {
-        let raw = fs::read_to_string(&paths.settings_path)?;
-        let mut parsed: AppSettings = serde_json::from_str(&raw)?;
-        parsed.sanitize();
-        return Ok(parsed);
+        match fs::read_to_string(&paths.settings_path)
+            .map_err(AppError::from)
+            .and_then(|raw| serde_json::from_str::<AppSettings>(&raw).map_err(AppError::from))
+        {
+            Ok(mut parsed) => {
+                parsed.sanitize();
+                return Ok(parsed);
+            }
+            Err(e) => {
+                warn!(
+                    path = %paths.settings_path.display(),
+                    error = %e,
+                    "Corrupt settings.json detected; quarantining and falling back to defaults"
+                );
+                quarantine_corrupt_file(&paths.settings_path);
+                let mut def = AppSettings::default();
+                def.sanitize();
+                return Ok(def);
+            }
+        }
     }
 
     // One-time migration from legacy C# files in exe_dir
@@ -636,6 +691,36 @@ mod tests {
         atomic_write_json(&paths.settings_path, &updated).unwrap();
         let reloaded = load_or_migrate_settings(&paths, &legacy_dir, &FakeSecretStore).unwrap();
         assert_eq!(reloaded.auto_clean_threshold_percent, 70);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn corrupt_settings_is_quarantined_and_falls_back_to_defaults() {
+        let root = std::env::temp_dir().join(format!(
+            "atunner_cfg_corrupt_{}_{}",
+            std::process::id(),
+            ATOMIC_NONCE.fetch_add(1, Ordering::Relaxed)
+        ));
+        let appdata = root.join("appdata");
+        fs::create_dir_all(&appdata).unwrap();
+        let paths = ConfigPaths::from_dirs(appdata.clone(), root.join("logs"));
+        fs::write(&paths.settings_path, "{ truncated-json").unwrap();
+
+        let loaded = load_or_migrate_settings(&paths, &root, &FakeSecretStore).unwrap();
+        assert_eq!(loaded.version, SETTINGS_SCHEMA_VERSION);
+        assert_eq!(loaded.last_profile, "BalancedDaily");
+        assert!(!paths.settings_path.exists());
+
+        let quarantined = fs::read_dir(&appdata)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .any(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("settings.json.corrupt.")
+            });
+        assert!(quarantined, "Expected settings.json.corrupt.* quarantine file");
 
         let _ = fs::remove_dir_all(&root);
     }

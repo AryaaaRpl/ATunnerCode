@@ -13,9 +13,60 @@ use crate::theme;
 pub fn view(state: &UiState) -> Element<'_, Message> {
     if state.hardware.is_amd() {
         view_amd_ryzenadj(state)
-    } else {
+    } else if state.hardware.is_intel() {
         view_intel_throttlestop(state)
+    } else {
+        view_tier1_only(state)
     }
+}
+
+/// Unknown CPU vendor: no Tier-2 tool (ThrottleStop / RyzenAdj) applies, so only explain Tier-1.
+fn view_tier1_only(state: &UiState) -> Element<'_, Message> {
+    let hw = &state.hardware;
+    let notice = container(
+        column![
+            text("TIER-1 UNIVERSAL AKTIF • Vendor CPU tidak dikenali")
+                .size(11.8)
+                .color(theme::ACCENT_AMBER),
+            text(format!(
+                "CPU terdeteksi: {}. ThrottleStop (Intel) dan RyzenAdj (AMD) tidak dapat dipakai untuk prosesor ini, sehingga batas daya PL1/PL2 tingkat lanjut tidak tersedia.",
+                if hw.cpu_name.trim().is_empty() {
+                    "tidak diketahui"
+                } else {
+                    hw.cpu_name.as_str()
+                }
+            ))
+            .size(11.6)
+            .color(theme::TEXT_SECONDARY),
+            text(
+                "Yang tetap bekerja: 4 Mode Performa di Dashboard dan pengaturan Turbo, EPP, min/max CPU & iGPU di halaman 'CPU & Layar' (powrprof native)."
+            )
+            .size(11.6)
+            .color(theme::TEXT_SECONDARY),
+            button(text("Buka CPU & Layar").size(11.8))
+                .padding([7, 13])
+                .style(theme::accent_button(theme::ACCENT_BLUE, theme::ACCENT_BLUE))
+                .on_press(Message::SelectPage(crate::state::Page::CpuDisplay)),
+        ]
+        .spacing(8),
+    )
+    .width(Length::Fill)
+    .padding([12, 14])
+    .style(theme::notice_style(
+        Color::from_rgb(0.10, 0.14, 0.20),
+        Color::from_rgb(0.17, 0.26, 0.38),
+    ));
+
+    column![
+        common::page_header(
+            "Power Limit & Boost (Tier-1 Universal)",
+            "Panel Tier-2 opsional hanya tersedia untuk CPU Intel (ThrottleStop) dan AMD Ryzen (RyzenAdj).",
+        ),
+        notice,
+    ]
+    .spacing(14)
+    .width(Length::Fill)
+    .into()
 }
 
 fn view_intel_throttlestop(state: &UiState) -> Element<'_, Message> {
@@ -123,7 +174,8 @@ fn view_intel_throttlestop(state: &UiState) -> Element<'_, Message> {
         (base_tdp as f64 * 2.35).round() as u32
     };
 
-    let quick_presets = row![
+    let quick_presets = column![
+        row![
         quick_preset_btn(
             format!("Quiet {q_p1}W/{q_p2}W (EPP 168)"),
             Color::from_rgb(0.10, 0.22, 0.16),
@@ -152,6 +204,9 @@ fn view_intel_throttlestop(state: &UiState) -> Element<'_, Message> {
                 epp: 90,
             },
         ),
+        ]
+        .spacing(8),
+        row![
         quick_preset_btn(
             format!("Performa {g_p1}W/{g_p2}W (EPP 0)"),
             Color::from_rgb(0.23, 0.17, 0.08),
@@ -180,6 +235,8 @@ fn view_intel_throttlestop(state: &UiState) -> Element<'_, Message> {
                 epp: 0,
             },
         ),
+        ]
+        .spacing(8),
     ]
     .spacing(8);
 
@@ -394,10 +451,14 @@ fn view_amd_ryzenadj(state: &UiState) -> Element<'_, Message> {
     let bal_f = ((f_min + f_max) / 2).clamp(bal_s, f_max);
     let perf_s = (s_max * 85 / 100).clamp(s_min, s_max);
     let perf_f = (f_max * 90 / 100).clamp(perf_s, f_max);
+    // Button labels show the exact TCTL value each preset loads into the form.
+    let eco_t = (t_min + 5).min(t_max);
+    let perf_t = t_max.saturating_sub(2).max(t_min);
 
-    let quick_presets = row![
+    let quick_presets = column![
+        row![
         quick_preset_btn(
-            format!("Quiet {eco_s}W/{eco_f}W ({t_min}°C)"),
+            format!("Quiet {eco_s}W/{eco_f}W ({eco_t}°C)"),
             Color::from_rgb(0.10, 0.22, 0.16),
             theme::ACCENT_GREEN,
             VendorField::LoadQuickPreset {
@@ -406,7 +467,7 @@ fn view_amd_ryzenadj(state: &UiState) -> Element<'_, Message> {
                 slow: (eco_s + eco_f) / 2,
                 sst_min: 1,
                 sst_max: 43,
-                tctl: (t_min + 5).min(t_max),
+                tctl: eco_t,
                 epp: 168,
             },
         ),
@@ -424,8 +485,11 @@ fn view_amd_ryzenadj(state: &UiState) -> Element<'_, Message> {
                 epp: 90,
             },
         ),
+        ]
+        .spacing(8),
+        row![
         quick_preset_btn(
-            format!("Performa {perf_s}W/{perf_f}W ({t_max}°C)"),
+            format!("Performa {perf_s}W/{perf_f}W ({perf_t}°C)"),
             Color::from_rgb(0.23, 0.17, 0.08),
             theme::ACCENT_AMBER,
             VendorField::LoadQuickPreset {
@@ -434,7 +498,7 @@ fn view_amd_ryzenadj(state: &UiState) -> Element<'_, Message> {
                 slow: (perf_s + perf_f) / 2,
                 sst_min: 12,
                 sst_max: 45,
-                tctl: (t_max - 2).max(t_min),
+                tctl: perf_t,
                 epp: 0,
             },
         ),
@@ -452,6 +516,8 @@ fn view_amd_ryzenadj(state: &UiState) -> Element<'_, Message> {
                 epp: 0,
             },
         ),
+        ]
+        .spacing(8),
     ]
     .spacing(8);
 
@@ -596,6 +662,7 @@ fn quick_preset_btn<'a>(
     field: VendorField,
 ) -> Element<'a, Message> {
     button(text(label).size(11.2))
+        .width(Length::Fill)
         .padding([6, 10])
         .style(theme::accent_button(bg, border))
         .on_press(Message::VendorChanged(field))

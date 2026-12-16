@@ -53,7 +53,8 @@ pub fn view<'a, Message: Clone + 'a>(
                     .color(theme::TEXT_MUTED),
             );
         } else {
-            for line in logs {
+            // Newest entry first so fresh lines are visible without scrolling.
+            for line in logs.iter().rev() {
                 lines = lines.push(
                     text(line)
                         .size(11)

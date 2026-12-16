@@ -96,15 +96,41 @@ pub fn toggle_row<'a, Message: Clone + 'a>(
     on_toggle: impl Fn(bool) -> Message + 'a,
     is_last: bool,
 ) -> Element<'a, Message> {
+    toggle_row_maybe(title, desc, checked, Some(on_toggle), is_last)
+}
+
+/// Same layout as [`toggle_row`] but the switch is inert (greyed out, no message emitted).
+pub fn toggle_row_disabled<'a, Message: Clone + 'a>(
+    title: &'a str,
+    desc: &'a str,
+    checked: bool,
+    is_last: bool,
+) -> Element<'a, Message> {
+    toggle_row_maybe(title, desc, checked, None::<fn(bool) -> Message>, is_last)
+}
+
+fn toggle_row_maybe<'a, Message: Clone + 'a, F: Fn(bool) -> Message + 'a>(
+    title: &'a str,
+    desc: &'a str,
+    checked: bool,
+    on_toggle: Option<F>,
+    is_last: bool,
+) -> Element<'a, Message> {
+    let enabled = on_toggle.is_some();
+    let title_color = if enabled {
+        theme::TEXT_PRIMARY
+    } else {
+        theme::TEXT_MUTED
+    };
     let label = column![
-        text(title).size(12.8).color(theme::TEXT_PRIMARY),
+        text(title).size(12.8).color(title_color),
         text(desc).size(11.4).color(theme::TEXT_SECONDARY),
     ]
     .spacing(2)
     .width(Length::Fill);
 
     let control = toggler(checked)
-        .on_toggle(on_toggle)
+        .on_toggle_maybe(on_toggle)
         .size(20.0)
         .style(theme::dark_toggler);
 

@@ -144,7 +144,7 @@ fn enumerate_battery_device_paths() -> Vec<Vec<u16>> {
             continue;
         }
 
-        let mut buf = vec![0u8; required_size as usize];
+        let mut buf = vec![0u64; (required_size as usize).div_ceil(size_of::<u64>()).max(1)];
         let detail = buf.as_mut_ptr().cast::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>();
         unsafe {
             (*detail).cbSize = size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32;
@@ -158,8 +158,9 @@ fn enumerate_battery_device_paths() -> Vec<Vec<u16>> {
             )
             .is_ok()
             {
-                let path_ptr = std::ptr::addr_of!((*detail).DevicePath) as *const u16;
-                let max_u16 = (required_size as usize).saturating_sub(4) / 2;
+                let offset = std::mem::offset_of!(SP_DEVICE_INTERFACE_DETAIL_DATA_W, DevicePath);
+                let path_ptr = buf.as_ptr().cast::<u8>().add(offset).cast::<u16>();
+                let max_u16 = (required_size as usize).saturating_sub(offset) / 2;
                 let slice = std::slice::from_raw_parts(path_ptr, max_u16);
                 let len = slice.iter().position(|&c| c == 0).unwrap_or(slice.len());
                 let mut wide = slice[..len].to_vec();

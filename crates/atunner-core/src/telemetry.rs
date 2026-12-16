@@ -19,6 +19,8 @@ pub struct TelemetrySnapshot {
     pub load_percent: f64,
     pub is_on_ac: bool,
     pub battery_percent: u8,
+    #[serde(default)]
+    pub has_battery: bool,
     pub temp_celsius: Option<f64>,
     pub power_draw_watts: f64,
     pub power_draw_source: PowerDrawSource,
@@ -34,7 +36,8 @@ impl Default for TelemetrySnapshot {
             limit_mhz: 2100.0,
             load_percent: 0.0,
             is_on_ac: true,
-            battery_percent: 100,
+            battery_percent: 0,
+            has_battery: false,
             temp_celsius: None,
             power_draw_watts: 8.5,
             power_draw_source: PowerDrawSource::LoadEstimate,
@@ -209,7 +212,12 @@ impl TelemetryEngine {
             limit_mhz,
             load_percent,
             is_on_ac: power_status.is_on_ac,
-            battery_percent: power_status.battery_percent.min(100),
+            battery_percent: if power_status.has_battery {
+                power_status.battery_percent.min(100)
+            } else {
+                0
+            },
+            has_battery: power_status.has_battery,
             temp_celsius: st.cached_temp_c,
             power_draw_watts,
             power_draw_source,
@@ -241,6 +249,7 @@ mod tests {
             Ok(SystemPowerStatus {
                 is_on_ac: true,
                 battery_percent: 82,
+                has_battery: true,
             })
         }
 

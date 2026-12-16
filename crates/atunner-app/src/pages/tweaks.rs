@@ -53,8 +53,8 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
                 false,
             ),
             common::toggle_row(
-                "Optimasi Latensi Jaringan (Disable TCP Nagle & Autotuning)",
-                "Mengirim paket jaringan tanpa jeda antrean (TCPNoDelay & TcpAckFrequency) + WMI MSFT_NetTCPSetting secara native.",
+                "Optimasi Latensi Jaringan (Matikan TCP Nagle & Auto-Tuning Level 4)",
+                "Menulis TCPNoDelay=1 & TcpAckFrequency=1 pada tiap interface jaringan, lalu mengatur MSFT_NetTCPSetting AutoTuningLevelLocal ke level 4 via WMI. Nilai awal dipulihkan lewat tombol Kembalikan ke Default.",
                 f.optimize_tcp_nagle,
                 |v| Message::TweaksChanged(TweaksField::TcpNagle(v)),
                 false,
@@ -79,12 +79,35 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
         .into(),
     );
 
+    let behavior_card = common::group_card(
+        "Perilaku Aplikasi",
+        column![
+            common::toggle_row(
+                "Minimalkan ke System Tray Saat Jendela Ditutup",
+                "Jika aktif, tombol tutup (X) menyembunyikan jendela dan aplikasi tetap berjalan di tray. Jika nonaktif, aplikasi langsung keluar.",
+                state.settings.minimize_to_tray,
+                Message::ToggleMinimizeToTray,
+                false,
+            ),
+            common::toggle_row(
+                "Cek Update Otomatis Saat Aplikasi Dibuka",
+                "Memeriksa GitHub Releases sekali saat startup (maksimal 1x per hari). Tidak ada unduhan otomatis.",
+                state.settings.check_updates_on_startup,
+                Message::ToggleCheckUpdates,
+                true,
+            ),
+        ]
+        .spacing(10)
+        .into(),
+    );
+
     column![
         common::page_header(
             "Optimasi Sistem, Service Background & Jaringan",
             "Semua perubahan dijalankan 100% melalui Win32 SCM, Registry, dan MTA COM (zero CLI background). Snapshot awal Windows disimpan otomatis di %APPDATA%\\ATunnerCode\\snapshot.json."
         ),
         card,
+        behavior_card,
     ]
     .spacing(14)
     .width(Length::Fill)

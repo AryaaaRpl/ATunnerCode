@@ -43,6 +43,7 @@ pub struct PrivilegeReport {
 pub struct SystemPowerStatus {
     pub is_on_ac: bool,
     pub battery_percent: u8,
+    pub has_battery: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]

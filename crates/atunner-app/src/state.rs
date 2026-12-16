@@ -14,6 +14,7 @@ use atunner_core::screentime::{ScreenTimeSummary, ScreenTimeTodayView};
 use atunner_core::security::OfficialUrl;
 use atunner_core::telemetry::TelemetrySnapshot;
 use atunner_core::updater::UpdateCheckResult;
+use atunner_core::vendor::throttlestop::ThrottleStopParams;
 use atunner_core::vendor::VendorAdapterStatus;
 use iced::{window, Color};
 
@@ -387,6 +388,8 @@ pub struct UiState {
 
     pub memory_form: MemoryForm,
     pub cpu_form: CpuForm,
+    /// True while the CPU & Layar form holds edits not yet applied; blocks the 4.5s poll overwrite.
+    pub cpu_form_dirty: bool,
     pub vendor_form: VendorForm,
     pub tweaks_form: TweaksForm,
     pub battery_form: BatteryForm,
@@ -412,7 +415,6 @@ pub enum MemoryField {
     NotifyAuto(bool),
     NotifyManual(bool),
     UseToast(bool),
-    UseTrayBalloon(bool),
     SelectRecommendedSafe,
 }
 
@@ -496,7 +498,9 @@ pub enum Message {
     // Dashboard & Profiles
     ApplyProfile(PowerProfile),
     ProfileApplied(PowerProfile, Result<(Vec<String>, String), String>),
+    StartupAutoApplied(Result<(Vec<String>, String), String>),
     ToggleAutoSwitchBattery(bool),
+    OpenUpdateUrl(String),
     RunQuickOptimize,
     RunSafeAutoSetup,
     OpenPresetEditor(PowerProfile),
@@ -516,6 +520,7 @@ pub enum Message {
     CpuChanged(CpuField),
     ApplyCustomAc,
     ToggleDpst(bool),
+    DpstToggled(bool, Result<String, String>),
     SimpleActionFinished(String, Result<String, String>),
 
     // Power & Boost Page (Intel ThrottleStop / AMD RyzenAdj)
@@ -523,6 +528,7 @@ pub enum Message {
     PickVendorBinary,
     VendorBinaryPicked(Option<String>),
     ApplyVendorTuning { restart_tool: bool },
+    ThrottleStopIniSaved(ThrottleStopParams, Result<String, String>),
     StartCalibration,
     CalibrationFinished(Result<u32, String>),
     OpenOfficialUrl(OfficialUrl),
@@ -533,6 +539,9 @@ pub enum Message {
     RestoreDefaults,
     TweaksBatchFinished(String, Result<Vec<String>, String>),
     ToggleAutoStart(bool),
+    AutoStartToggled(bool, Result<String, String>),
+    ToggleMinimizeToTray(bool),
+    ToggleCheckUpdates(bool),
 
     // Health Page
     RefreshHealth(bool),
@@ -540,6 +549,7 @@ pub enum Message {
     TempCleaned(Result<f64, String>),
     BatteryChanged(BatteryField),
     ApplyBatteryThreshold,
+    BatteryThresholdApplied(bool, u8, u8, Result<String, String>),
 
     // Activity & AI Page
     ToggleScreenTime(bool),

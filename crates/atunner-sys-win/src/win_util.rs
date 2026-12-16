@@ -5,6 +5,7 @@ use std::path::Path;
 use atunner_core::error::{AppError, Result};
 use atunner_core::ports::RegHive;
 use windows::core::{GUID, PCWSTR};
+use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW,
     RegSetValueExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_ENUMERATE_SUB_KEYS,
@@ -198,7 +199,23 @@ pub fn reg_read_string(hive: RegHive, path: &str, name: &str) -> Result<Option<S
     if val_type != REG_SZ && val_type.0 != 2 && val_type.0 != 7 {
         return Ok(None);
     }
-    Ok(Some(from_wide_slice(&buf).trim().to_string()))
+    let val = if val_type.0 == 7 {
+        let char_len = (actual as usize / 2).min(buf.len());
+        buf[..char_len]
+            .split(|&c| c == 0)
+            .filter(|part| !part.is_empty())
+            .map(|part| String::from_utf16_lossy(part).trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(",")
+    } else {
+        from_wide_slice(&buf).trim().to_string()
+    };
+    if val.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(val))
+    }
 }
 
 pub fn reg_write_dword(hive: RegHive, path: &str, name: &str, val: u32) -> Result<()> {
@@ -242,12 +259,24 @@ pub fn reg_delete_value(hive: RegHive, path: &str, name: &str) -> Result<()> {
             &mut hkey,
         )
     };
-    if open.is_err() {
+    if open == ERROR_FILE_NOT_FOUND {
         return Ok(());
     }
+    if open.is_err() {
+        return Err(AppError::platform(
+            "RegOpenKeyExW(delete)",
+            format!("{}: {:?}", path, open),
+        ));
+    }
     let _guard = RegKeyGuard(hkey);
-    let _ = unsafe { RegDeleteValueW(hkey, PCWSTR(wname.as_ptr())) };
-    Ok(())
+    let del = unsafe { RegDeleteValueW(hkey, PCWSTR(wname.as_ptr())) };
+    if del == ERROR_SUCCESS || del == ERROR_FILE_NOT_FOUND {
+        return Ok(());
+    }
+    Err(AppError::platform(
+        "RegDeleteValueW",
+        format!("{}\\{}: {:?}", path, name, del),
+    ))
 }
 
 pub fn reg_enum_subkeys(hive: RegHive, path: &str) -> Result<Vec<String>> {

@@ -102,7 +102,7 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "atunner-app"
-version = "2.2.0"
+version = "2.2.0-alpha.10"
 dependencies = [
  "atunner-cli",
  "atunner-core",
@@ -124,7 +124,7 @@ dependencies = [
 
 [[package]]
 name = "atunner-cli"
-version = "2.2.0"
+version = "2.2.0-alpha.10"
 dependencies = [
  "atunner-core",
  "atunner-sys-win",
@@ -132,7 +132,7 @@ dependencies = [
 
 [[package]]
 name = "atunner-core"
-version = "2.2.0"
+version = "2.2.0-alpha.10"
 dependencies = [
  "base64 0.23.1",
  "bitflags 2.13.2",
@@ -149,7 +149,7 @@ dependencies = [
 
 [[package]]
 name = "atunner-sys-win"
-version = "2.2.0"
+version = "2.2.0-alpha.10"
 dependencies = [
  "atunner-core",
  "base64 0.23.1",

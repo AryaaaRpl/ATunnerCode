@@ -22,7 +22,7 @@ Untuk rancangan jangka panjang menuju *Universal Open-Source Laptop Tuner + AI A
 | Fase | Status | Cakupan Utama |
 |---|---|---|
 | **Fase 1** | **Selesai** | Tuning ThinkPad T480s, engine native `WinMemoryCleaner`, integrasi ThrottleStop 9.6, Notifikasi Background, & Audit Transparansi |
-| **Fase 2** | **Selesai** | **3-Layer Adaptive TDP/EPP Engine** (Intel U/P/H & AMD), **Preset Editor**, **Kalibrasi Pendingin 15 Detik**, **Battery Charge Threshold (ThinkPad `PWRMGRV` / OEM Smart Care)**, **Pitwall Telemetry UI**, & **Video Showcase (Remotion)** |
+| **Fase 2** | **Selesai** | **3-Layer Adaptive TDP/EPP Engine** (Intel U/P/H & AMD), **Preset Editor**, **Kalibrasi Pendingin 15 Detik**, **Battery Charge Threshold (ThinkPad `PWRMGRV` / OEM Smart Care)**, & **Telemetry UI** |
 | **Fase 3** | **Selesai** | **Privacy-First Screen Time Engine** (`GetForegroundWindow` + `GetLastInputInfo` lokal 5 detik, kategorisasi otomatis, & tab **Activity & Insights**) |
 | **Fase 4** | **Selesai** | **Gemini AI Advisor (BYOK + DPAPI + Safety Guardrails)**, **In-App GitHub Release Notifier**, **CI GitHub Actions**, [CONTRIBUTING.md](CONTRIBUTING.md), & **Lisensi MIT** ([LICENSE](LICENSE)) |
 | **v2.2.0 (Rust)** | **Selesai** | **Migrasi Windows ke Pure Rust (`Iced` + Native Win32/COM/IOCTL/PDH)**, **0 Background CLI** (`powercfg`/`sc`/`schtasks`/`netsh` dihilangkan), **AMD RyzenAdj Tier-2 Adapter**, & **Single Portable `ATunnerCode.exe`** |
@@ -31,18 +31,18 @@ Untuk rancangan jangka panjang menuju *Universal Open-Source Laptop Tuner + AI A
 
 ## Fitur Utama (Hingga Fase 2)
 
-- **Pitwall Telemetry UI (Acid Volt Dark) & Ramah Pemula**
-  - **68px Icon Rail** yang lega, font modern `Segoe UI Variable Text`, dan *tabular numerals*.
+- **Clean Slate Dark UI & Ramah Pemula**
+  - **Sidebar navigasi 220px** yang jelas dengan ikon + label, kartu status RAM cepat, dan angka *monospace* untuk telemetri.
   - **Tour Guide Highlight Mode (Spotlight 5 Langkah)** otomatis saat pertama kali dibuka (atau lewat tombol **`? Panduan`**) + **Tooltip bahasa awam** + tombol **Auto-Setup Aman (1-Klik Pemula)** untuk pengguna baru.
   - **CPU & Thermal Oscilloscope ala Windows Task Manager:** Grid 2D penuh (*Load %*, *Dynamic Clock GHz* via `% Processor Performance`, dan *Suhu °C* 2-Layer `MSAcpi_ThermalZoneTemperature` + `Win32_PerfFormattedData_Counters_ThermalZoneInformation`).
 - **3-Layer Adaptive TDP/EPP & Editable Presets**
   - Deteksi otomatis profil hardware (`HardwareProfiler`): model laptop, CPU (Intel & AMD Tier-1 Universal), core/thread, GPU, kecepatan RAM (MHz), `BaselineTdpWatts`, dan `MaxTurboGhz`.
   - 4 Mode Performa: **Hemat Baterai (Quiet)**, **Harian Seimbang (Sweet)**, **Performa / Gaming**, dan **Overclock Performa (Cooler Optimal)** — seluruh nilai **PL1, PL2, SpeedShift Min/Max, dan EPP** dapat dikustomisasi lewat **Preset Editor** sesuai *sweet spot* laptop Anda.
   - **Kalibrasi Pendingin 15 Detik** untuk menguji batas aman termal (*Thermal Ceiling*) sebelum tuning agresif.
-- **Native RAM & Cache Optimizer (7 Area Memori Windows)**
+- **Native RAM & Cache Optimizer (8 Area Memori Windows)**
   - Membersihkan *Working Set*, *Standby List*, *Standby List Low Priority*, *Modified Page List*, *Combined Page List*, *System File Cache*, *Modified File Cache*, dan *Registry Cache*.
   - **Auto-Clean Background** dengan **Safe Auto-Clean SSD Mode** (mencegah *write amplification* berlebihan pada SSD).
-  - **Fullscreen-Aware Toast & Custom Sound:** Saat user bermain game/menonton di mode fullscreen, popup Toast otomatis disembunyikan dan hanya memutar suara notifikasi custom tertanam (`notify.mp3`).
+  - **Fullscreen-Aware Toast & Custom Sound:** Saat user bermain game/menonton di mode fullscreen, popup Toast dan suara notifikasi tertanam (`notify.mp3`) otomatis disembunyikan agar tidak mengganggu.
 - **Integrasi Tier-2 Opsional: Intel ThrottleStop & AMD RyzenAdj (Tanpa Driver Ring-0 Bawaan)**
   - **Intel (`ThrottleStop.exe`):** Mengatur **Long Power PL1**, **Short Power PL2**, **Sync MMIO**, **SpeedShift Min/Max**, dan **EPP** langsung ke `ThrottleStop.ini` (backup `.bak`, tautan unduhan resmi terverifikasi).
   - **AMD Ryzen (`ryzenadj.exe`):** Mengatur batas daya/termal **`STAPM` / `FAST` / `SLOW` PPT** & **`TCTL` Temp Limit** dengan *hardware-clamped safety bounds* dan eksekusi bersih (`CREATE_NO_WINDOW` + Win32 Job Object). Tanpa alat eksternal, Tier-1 Windows Power & EPP tetap berjalan penuh.
@@ -52,11 +52,9 @@ Untuk rancangan jangka panjang menuju *Universal Open-Source Laptop Tuner + AI A
 - **Kesehatan Perangkat, Diagnostik Repasta/Debu & Audit Transparansi**
   - **Health Score (`0–100`)** & **Diagnostik Repasta/Debu 3-Tingkat (`OPTIMAL` / `HANGAT` / `DISARANKAN BERSIH DEBU / REPASTA`)** berbasis rata-rata suhu idle, *thermal stress* `>= 88°C`, **Event ID 37**, dan *AC Clock-Drop*.
   - Laporan **BatteryReport**, **SSD & SMART**, **Folder Temp Cleaner**, serta **Audit Service 2-Kolom**.
-- **Video Showcase (Remotion)**
-  - Proyek animasi showcase Full HD (`1920×1080`, 30 fps) tersedia di folder [showcase-video](showcase-video/README.md) (`ATunnerCodeShowcase`).
 - **Privacy-First Screen Time Engine (Tab *Activity & Insights*)**
   - Pelacak aktivitas lokal ringan setiap 5 detik menggunakan `GetForegroundWindow`, `GetWindowThreadProcessId`, dan `GetLastInputInfo` — **tanpa keylogger, tanpa screenshot, dan tanpa membaca URL/judul tab**.
-  - Mengelompokkan aktivitas otomatis (*Work / Coding*, *Gaming / 3D*, *Media / Browsing*, *Idle*, *System*) beserta rasio pemakaian **AC vs Baterai**, daftar aplikasi teratas hari ini, serta ringkasan 7 hari di `ATunnerCode.screentime.json`.
+  - Mengelompokkan aktivitas otomatis (*Work / Coding*, *Gaming / 3D*, *Media / Browsing*, *Idle*, *System*) beserta rasio pemakaian **AC vs Baterai**, daftar aplikasi teratas hari ini, serta ringkasan 7 hari di `%APPDATA%\ATunnerCode\screentime.json` (dengan migrasi otomatis dari `ATunnerCode.screentime.json`).
 - **Gemini AI Smart Preset Advisor (BYOK • Terenkripsi DPAPI)**
   - Menggunakan **Gemini Interactions API** dengan *Structured Output* untuk menganalisis profil hardware + ringkasan Screen Time lokal 7 hari, lalu memberi saran preset aman (`ClampToSafeBounds`) yang bisa diterapkan 1-klik.
   - API key pengguna disimpan terenkripsi menggunakan **Windows DPAPI (`ProtectedData`)**.

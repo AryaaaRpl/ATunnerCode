@@ -148,13 +148,22 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
                 |v| Message::CpuChanged(CpuField::ActiveCooling(v)),
                 false,
             ),
-            common::toggle_row(
-                "Intel DPST (Auto-Contrast Layar — Dynamic Display Enumeration)",
-                "DPST sering membuat layar berubah terang/redup sendiri. Matikan agar warna & kecerahan layar stabil (butuh restart).",
-                f.dpst_enabled.unwrap_or(false),
-                Message::ToggleDpst,
-                true,
-            ),
+            if f.dpst_enabled.is_some() {
+                common::toggle_row(
+                    "Intel DPST (Auto-Contrast Layar — Dynamic Display Enumeration)",
+                    "DPST sering membuat layar berubah terang/redup sendiri. Matikan agar warna & kecerahan layar stabil (butuh restart).",
+                    f.dpst_enabled.unwrap_or(false),
+                    Message::ToggleDpst,
+                    true,
+                )
+            } else {
+                common::toggle_row_disabled(
+                    "Intel DPST (Auto-Contrast Layar) — Tidak Tersedia",
+                    "Adapter Intel iGPU dengan DPST tidak terdeteksi di perangkat ini, jadi pengaturan ini dinonaktifkan.",
+                    false,
+                    true,
+                )
+            },
             text(dpst_status_text)
                 .size(11.5)
                 .color(theme::ACCENT_AMBER),

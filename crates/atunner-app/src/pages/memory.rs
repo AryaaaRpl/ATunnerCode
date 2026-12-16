@@ -29,7 +29,7 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
     let row_interval = row![
         common::setting_label(
             "Jeda Minimal Antar Pembersihan (Menit)",
-            "Mencegah pembersihan terjadi terlalu sering berturut-turut (1–120 menit)."
+            "Mencegah pembersihan terjadi terlalu sering berturut-turut (1–240 menit)."
         ),
         text_input("5", &f.interval_text)
             .on_input(|v| Message::MemoryChanged(MemoryField::Interval(v)))
@@ -43,7 +43,7 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
     let row_threshold = row![
         common::setting_label(
             "Ambang Batas RAM (%)",
-            "Otomatis membersihkan RAM ketika penggunaan mencapai persentase ini (30–95%, disarankan 75%)."
+            "Otomatis membersihkan RAM ketika penggunaan mencapai persentase ini (40–95%, disarankan 75%)."
         ),
         text_input("75", &f.threshold_text)
             .on_input(|v| Message::MemoryChanged(MemoryField::Threshold(v)))
@@ -129,11 +129,10 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
                 |v| Message::MemoryChanged(MemoryField::UseToast(v)),
                 false,
             ),
-            common::toggle_row(
-                "Notifikasi Bawaan Windows (System Tray Balloon)",
-                "Opsi cadangan bila Popup Toast dimatikan.",
-                f.use_tray_balloon,
-                |v| Message::MemoryChanged(MemoryField::UseTrayBalloon(v)),
+            common::toggle_row_disabled(
+                "Notifikasi Bawaan Windows (System Tray Balloon) — Belum Tersedia",
+                "Belum diimplementasikan di versi ini; gunakan Popup Toast Modern di atas.",
+                false,
                 true,
             ),
             text(&f.last_clean_summary)

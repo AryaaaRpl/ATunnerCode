@@ -159,7 +159,10 @@ impl MemoryService {
 
         let excluded_lower: HashSet<String> = excluded_processes
             .iter()
-            .map(|s| s.trim().to_ascii_lowercase())
+            .map(|s| {
+                let lower = s.trim().to_ascii_lowercase();
+                lower.strip_suffix(".exe").unwrap_or(&lower).to_string()
+            })
             .filter(|s| !s.is_empty())
             .collect();
 

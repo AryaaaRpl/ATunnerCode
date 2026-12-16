@@ -1,8 +1,9 @@
 //! In-app Preset Editor modal overlay (parity with legacy PresetEditorWindow.cs + AMD TCTL support).
 
-use iced::widget::{button, column, container, row, space, text, text_input};
+use iced::widget::{button, column, container, opaque, row, space, text, text_input};
 use iced::{Alignment, Element, Length};
 
+use crate::modal_focus;
 use crate::theme;
 
 #[derive(Debug, Clone)]
@@ -162,13 +163,15 @@ pub fn view<'a, Message: Clone + 'a>(
     .padding(22)
     .style(theme::card_elevated_style);
 
-    container(card)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .center_x(Length::Fill)
-        .center_y(Length::Fill)
-        .style(theme::modal_backdrop_style)
-        .into()
+    opaque(
+        container(card)
+            .id(modal_focus::scope_id())
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .style(theme::modal_backdrop_style),
+    )
 }
 
 fn field_input<'a, Message: Clone + 'a>(

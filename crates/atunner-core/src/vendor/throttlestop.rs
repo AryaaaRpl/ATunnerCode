@@ -245,8 +245,9 @@ pub fn apply_and_restart_throttlestop(
     params: ThrottleStopParams,
 ) -> Result<String> {
     let valid_exe = validate_external_exe_path(exe_path, Some(THROTTLESTOP_EXE_NAME))?;
-    let ini_msg = write_throttlestop_ini(&valid_exe, params)?;
+    // Stop running ThrottleStop before writing INI so graceful exit does not overwrite new settings.
     let _ = runner.graceful_stop_by_name(THROTTLESTOP_EXE_NAME, 1_500);
+    let ini_msg = write_throttlestop_ini(&valid_exe, params)?;
     let working_dir = valid_exe.parent().unwrap_or_else(|| Path::new("."));
     runner.launch_detached(&valid_exe, working_dir)?;
     Ok(format!(
@@ -327,6 +328,82 @@ mod tests {
         assert!(content.contains("CustomKey=1"));
         assert!(!content.contains("PL1=15"));
         assert!(!content.contains("FIVR_CoreOffsetMv"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn apply_and_restart_stops_before_writing_ini_and_launching() {
+        use crate::ports::{ToolExecOutput, ToolExecSpec};
+        use std::sync::Mutex;
+
+        struct OrderMockRunner {
+            ini_path: std::path::PathBuf,
+            events: Mutex<Vec<String>>,
+        }
+
+        impl ExternalToolRunner for OrderMockRunner {
+            fn run(&self, _spec: ToolExecSpec) -> Result<ToolExecOutput> {
+                unreachable!("not used by ThrottleStop restart")
+            }
+
+            fn graceful_stop_by_name(&self, name: &str, _timeout_ms: u64) -> Result<usize> {
+                let ini = fs::read_to_string(&self.ini_path).unwrap_or_default();
+                assert!(
+                    !ini.contains("POWERLIMITEAX="),
+                    "INI must not be written before ThrottleStop stops"
+                );
+                self.events.lock().unwrap().push(format!("stop:{}", name));
+                Ok(1)
+            }
+
+            fn launch_detached(&self, exe_path: &Path, _working_dir: &Path) -> Result<()> {
+                let ini = fs::read_to_string(&self.ini_path).unwrap_or_default();
+                assert!(
+                    ini.contains("POWERLIMITEAX="),
+                    "INI must be written before ThrottleStop relaunches"
+                );
+                self.events
+                    .lock()
+                    .unwrap()
+                    .push(format!("launch:{}", exe_path.file_name().unwrap().to_string_lossy()));
+                Ok(())
+            }
+        }
+
+        let dir = std::env::temp_dir().join(format!("atunner_ts_order_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let fake_exe = dir.join("ThrottleStop.exe");
+        fs::write(&fake_exe, b"MZ").unwrap();
+        let ini_path = dir.join("ThrottleStop.ini");
+        fs::write(&ini_path, "[ThrottleStop]\r\nPL1=15\r\n").unwrap();
+
+        let runner = OrderMockRunner {
+            ini_path: ini_path.clone(),
+            events: Mutex::new(Vec::new()),
+        };
+
+        apply_and_restart_throttlestop(
+            &runner,
+            &fake_exe,
+            ThrottleStopParams {
+                pl1_watts: 28,
+                pl2_watts: 44,
+                sst_min: 1,
+                sst_max: 42,
+                epp_value: 90,
+                sync_mmio: true,
+                clamp_pl: false,
+            },
+        )
+        .unwrap();
+
+        let events = runner.events.lock().unwrap().clone();
+        assert_eq!(
+            events,
+            vec!["stop:ThrottleStop.exe", "launch:ThrottleStop.exe"]
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

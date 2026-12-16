@@ -134,6 +134,12 @@ impl HardwareBackend for WinHardwareBackend {
         .ok()
         .flatten()
         .unwrap_or_default();
+        let build_num = os_build.trim().parse::<u32>().unwrap_or(0);
+        let os_product = if build_num >= 22_000 {
+            os_product.replacen("Windows 10", "Windows 11", 1)
+        } else {
+            os_product
+        };
         let os_version = if os_build.is_empty() {
             os_product
         } else {

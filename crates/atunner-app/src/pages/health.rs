@@ -247,7 +247,10 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
                 text("Aktifkan Threshold / Smart Alert")
                     .size(12)
                     .color(theme::TEXT_PRIMARY),
-                space::horizontal(),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+            row![
                 text("Mulai Cas (%):").size(11.5).color(theme::TEXT_SECONDARY),
                 text_input("25", &bf.start_pct_text)
                     .on_input(|v| Message::BatteryChanged(BatteryField::StartPct(v)))
@@ -262,6 +265,7 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
                     .width(Length::Fixed(64.0))
                     .padding([6, 8])
                     .style(theme::dark_text_input),
+                space::horizontal(),
                 button(text("Terapkan Batas Baterai").size(11.5))
                     .padding([7, 13])
                     .style(theme::accent_button(theme::ACCENT_GREEN, theme::ACCENT_GREEN))

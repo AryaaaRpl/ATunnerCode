@@ -17,6 +17,8 @@ pub const RYZENADJ_RELEASES_URL: &str = "https://github.com/FlyGoat/RyzenAdj/rel
 pub const ATUNNER_RELEASES_URL: &str = "https://github.com/AryaaaRpl/ATunnerCode/releases";
 pub const ATUNNER_RELEASES_API_URL: &str =
     "https://api.github.com/repos/AryaaaRpl/ATunnerCode/releases/latest";
+pub const ATUNNER_RELEASES_LIST_API_URL: &str =
+    "https://api.github.com/repos/AryaaaRpl/ATunnerCode/releases?per_page=10";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OfficialUrl {
@@ -207,6 +209,7 @@ mod tests {
         assert!(validate_allowlisted_https_url(RYZENADJ_RELEASES_URL).is_ok());
         assert!(validate_allowlisted_https_url(ATUNNER_RELEASES_URL).is_ok());
         assert!(validate_allowlisted_https_url(ATUNNER_RELEASES_API_URL).is_ok());
+        assert!(validate_allowlisted_https_url(ATUNNER_RELEASES_LIST_API_URL).is_ok());
         assert!(validate_allowlisted_https_url(
             "https://generativelanguage.googleapis.com/v1beta/interactions"
         )

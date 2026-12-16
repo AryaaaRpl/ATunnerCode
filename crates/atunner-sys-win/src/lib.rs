@@ -66,6 +66,18 @@ impl LogRingBuffer {
         let guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         guard.iter().cloned().collect()
     }
+
+    pub fn clear(&self) {
+        self.inner.lock().unwrap_or_else(|p| p.into_inner()).clear();
+    }
+
+    pub fn len(&self) -> usize {
+        self.inner.lock().unwrap_or_else(|p| p.into_inner()).len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 struct RingBufferLayer {

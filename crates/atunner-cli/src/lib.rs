@@ -182,7 +182,7 @@ mod tests {
         let code = run_self_test(&service, &mut buf);
         assert_eq!(code, 0);
         let text = String::from_utf8(buf).unwrap();
-        assert!(text.contains("App: ATunnerCode v2.2.0"));
+        assert!(text.contains(&format!("App: ATunnerCode v{}", atunner_core::APP_VERSION)));
         assert!(text.contains("CPU:"));
         assert!(text.contains("DetectedPowerMode:"));
         assert!(text.contains("RAM:"));

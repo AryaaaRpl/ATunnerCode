@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 use crate::config::AppSettings;
-use crate::error::Result;
+use crate::error::{AppError, Result};
 use crate::hardware::HardwareProfile;
 use crate::ports::{DpstAdapterState, PowerBackend};
 
@@ -311,6 +311,26 @@ pub fn filter_intel_adapters(adapters: &[DpstAdapterState]) -> Vec<DpstAdapterSt
         .collect()
 }
 
+fn is_optional_power_setting(subgroup: &str, setting: &str) -> bool {
+    subgroup == SUB_INTEL_GFX
+        || (subgroup == SUB_PCI_EXPRESS && setting == PCIE_ASPM)
+        || (subgroup == SUB_PROCESSOR && setting == SYS_COOL_POL)
+}
+
+fn is_missing_power_guid_error(err: &AppError) -> bool {
+    match err {
+        AppError::Platform { message, .. } => {
+            let lower = message.to_ascii_lowercase();
+            lower.contains("not found")
+                || lower.contains("cannot find")
+                || lower.contains("0x80070490")
+                || lower.contains("0x80070002")
+                || lower.contains("1168")
+        }
+        _ => false,
+    }
+}
+
 pub struct PowerService {
     backend: Arc<dyn PowerBackend>,
 }
@@ -340,28 +360,52 @@ impl PowerService {
             .backend
             .read_value(g, SUB_PROCESSOR, PROC_MAX, is_on_ac)
             .unwrap_or(100);
-        let uhd_mode = self
+        let cool_pol_opt = self
+            .backend
+            .read_value(g, SUB_PROCESSOR, SYS_COOL_POL, is_on_ac)
+            .ok();
+        let uhd_mode_opt = self
             .backend
             .read_value(g, SUB_INTEL_GFX, GPU_POWER_PLAN, is_on_ac)
-            .unwrap_or(1);
+            .ok();
+        let uhd_mode = uhd_mode_opt.unwrap_or(1);
+
+        let oc_min_ok = if is_on_ac {
+            min_cpu_pct >= 95
+        } else {
+            min_cpu_pct >= 50
+        };
+        let is_non_intel_balanced_ac =
+            is_on_ac && uhd_mode_opt.is_none() && cool_pol_opt == Some(1);
 
         let (matched_profile, detected_mode_label) =
-            if (boost_mode == 0 || epp_value >= 60) && uhd_mode == 0 {
+            if (boost_mode == 0
+                || (epp_value >= 60 && !is_non_intel_balanced_ac)
+                || (uhd_mode_opt == Some(0) && boost_mode == 3))
+                && uhd_mode_opt.is_none_or(|u| u == 0)
+            {
                 (
                     Some(PowerProfile::BatteryEco),
                     PowerProfile::BatteryEco.display_label().to_string(),
                 )
-            } else if min_cpu_pct >= 95 && boost_mode == 2 && epp_value == 0 && uhd_mode == 2 {
+            } else if oc_min_ok
+                && boost_mode == 2
+                && epp_value <= 20
+                && uhd_mode_opt.is_none_or(|u| u == 2)
+            {
                 (
                     Some(PowerProfile::OverclockSustained),
                     PowerProfile::OverclockSustained.display_label().to_string(),
                 )
-            } else if epp_value <= 20 && uhd_mode >= 1 && (boost_mode == 2 || boost_mode == 1) {
+            } else if (boost_mode == 2 || boost_mode == 1)
+                && epp_value <= 30
+                && uhd_mode_opt.is_none_or(|u| u >= 1)
+            {
                 (
                     Some(PowerProfile::PerformanceGaming),
                     PowerProfile::PerformanceGaming.display_label().to_string(),
                 )
-            } else if boost_mode == 3 && (25..=59).contains(&epp_value) {
+            } else if boost_mode == 3 && (uhd_mode_opt == Some(1) || epp_value < 60 || is_non_intel_balanced_ac) {
                 (
                     Some(PowerProfile::BalancedDaily),
                     PowerProfile::BalancedDaily.display_label().to_string(),
@@ -444,13 +488,36 @@ impl PowerService {
             ),
         };
 
+        let mut warnings = Vec::new();
         for (sub, setting, ac_val, dc_val) in pairs {
-            self.backend.write_value(scheme, sub, setting, true, ac_val)?;
-            self.backend.write_value(scheme, sub, setting, false, dc_val)?;
+            for (is_ac, val) in [(true, ac_val), (false, dc_val)] {
+                if let Err(e) = self.backend.write_value(scheme, sub, setting, is_ac, val) {
+                    if is_optional_power_setting(sub, setting) || is_missing_power_guid_error(&e) {
+                        warn!(
+                            subgroup = sub,
+                            setting = setting,
+                            ac = is_ac,
+                            error = %e,
+                            "Skipping unsupported optional power GUID"
+                        );
+                        let note = format!(
+                            "Power GUID opsional dilewati ({}/{}): {}",
+                            sub, setting, e
+                        );
+                        if !warnings.contains(&note) {
+                            warnings.push(note);
+                        }
+                    } else {
+                        return Err(e);
+                    }
+                }
+            }
         }
         self.backend.set_active_scheme(scheme)?;
         info!(profile = ?profile, scheme = scheme, "Applied native power profile");
-        Ok(vec![label.to_string()])
+        let mut out = vec![label.to_string()];
+        out.extend(warnings);
+        Ok(out)
     }
 
     pub fn apply_custom_ac(&self, cfg: CustomAcTuning) -> Result<String> {
@@ -466,19 +533,27 @@ impl PowerService {
             .write_value(scheme, SUB_PROCESSOR, PROC_MIN, true, c.min_cpu_ac)?;
         self.backend
             .write_value(scheme, SUB_PROCESSOR, PROC_MAX, true, c.max_cpu_ac)?;
-        self.backend.write_value(
+        if let Err(e) = self.backend.write_value(
             scheme,
             SUB_PROCESSOR,
             SYS_COOL_POL,
             true,
             u32::from(c.active_cooling_ac),
-        )?;
-        self.backend
-            .write_value(scheme, SUB_INTEL_GFX, GPU_POWER_PLAN, true, c.uhd_mode_ac)?;
+        ) {
+            warn!(error = %e, "Skipping unsupported SYS_COOL_POL in apply_custom_ac");
+        }
+        let mut igpu_note = "";
+        if let Err(e) = self
+            .backend
+            .write_value(scheme, SUB_INTEL_GFX, GPU_POWER_PLAN, true, c.uhd_mode_ac)
+        {
+            warn!(error = %e, "Skipping unsupported SUB_INTEL_GFX in apply_custom_ac");
+            igpu_note = " (iGPU dilewati: non-Intel)";
+        }
         self.backend.set_active_scheme(scheme)?;
 
         let msg = format!(
-            "Custom AC diterapkan: Boost={}, WinEPP={}, CPU={}%–{}%, iGPU={}, Cooling={}",
+            "Custom AC diterapkan: Boost={}, WinEPP={}, CPU={}%–{}%, iGPU={}, Cooling={}{}",
             c.boost_mode_ac,
             c.epp_ac,
             c.min_cpu_ac,
@@ -488,7 +563,8 @@ impl PowerService {
                 "Active"
             } else {
                 "Passive"
-            }
+            },
+            igpu_note
         );
         debug!("{msg}");
         Ok(msg)
@@ -659,5 +735,131 @@ mod tests {
         let p = get_adaptive_preset_specs(&hw, PowerProfile::OverclockSustained, 28);
         assert_eq!(p.pl1_watts, 28);
         assert_eq!(p.pl2_watts, 40);
+    }
+
+    #[test]
+    fn non_intel_host_applies_tier1_and_detects_all_profiles_ac_dc_and_custom_epp() {
+        struct NonIntelPowerBackend {
+            values: Mutex<HashMap<(String, String, bool), u32>>,
+            active_set_calls: Mutex<usize>,
+        }
+
+        impl NonIntelPowerBackend {
+            fn new() -> Self {
+                Self {
+                    values: Mutex::new(HashMap::new()),
+                    active_set_calls: Mutex::new(0),
+                }
+            }
+        }
+
+        impl PowerBackend for NonIntelPowerBackend {
+            fn get_active_scheme(&self) -> Result<ActivePowerScheme> {
+                Ok(ActivePowerScheme {
+                    guid: "381b4222-f694-41f0-9685-ff5bb260df2e".into(),
+                    friendly_name: "Balanced".into(),
+                })
+            }
+
+            fn read_value(&self, _s: &str, sub: &str, setting: &str, ac: bool) -> Result<u32> {
+                if sub == SUB_INTEL_GFX || sub == SUB_PCI_EXPRESS {
+                    return Err(AppError::platform("PowerReadValueIndex", "Element not found"));
+                }
+                Ok(*self
+                    .values
+                    .lock()
+                    .unwrap()
+                    .get(&(sub.to_string(), setting.to_string(), ac))
+                    .unwrap_or(&0))
+            }
+
+            fn write_value(&self, _s: &str, sub: &str, setting: &str, ac: bool, v: u32) -> Result<()> {
+                if sub == SUB_INTEL_GFX || (sub == SUB_PCI_EXPRESS && setting == PCIE_ASPM) {
+                    return Err(AppError::platform("PowerWriteValueIndex", "Element not found"));
+                }
+                self.values
+                    .lock()
+                    .unwrap()
+                    .insert((sub.to_string(), setting.to_string(), ac), v);
+                Ok(())
+            }
+
+            fn set_active_scheme(&self, _scheme: &str) -> Result<()> {
+                *self.active_set_calls.lock().unwrap() += 1;
+                Ok(())
+            }
+
+            fn read_intel_dpst(&self) -> Result<Vec<DpstAdapterState>> {
+                Ok(vec![])
+            }
+            fn write_intel_dpst(&self, _enable: bool) -> Result<Vec<DpstAdapterState>> {
+                Ok(vec![])
+            }
+            fn write_intel_dpst_raw(&self, _subkey: &str, _val: u32) -> Result<()> {
+                Ok(())
+            }
+        }
+
+        let mock = Arc::new(NonIntelPowerBackend::new());
+        let svc = PowerService::new(mock.clone());
+
+        for profile in PowerProfile::ALL {
+            let msgs = svc.apply_profile(profile, None).unwrap();
+            assert!(!msgs.is_empty());
+            assert_eq!(svc.detect_live_state(true).unwrap().matched_profile, Some(profile));
+            assert_eq!(svc.detect_live_state(false).unwrap().matched_profile, Some(profile));
+        }
+
+        // Custom win_epp override still matches intended profile on AMD/non-Intel
+        let custom_balanced = PresetOverride {
+            pl1_watts: 25,
+            pl2_watts: 44,
+            sst_min: 1,
+            sst_max: 42,
+            ts_epp: 90,
+            win_epp: 62,
+            tctl_temp_c: 85,
+        };
+        svc.apply_profile(PowerProfile::BalancedDaily, Some(&custom_balanced))
+            .unwrap();
+        assert_eq!(
+            svc.detect_live_state(true).unwrap().matched_profile,
+            Some(PowerProfile::BalancedDaily)
+        );
+
+        let custom_oc = PresetOverride {
+            pl1_watts: 45,
+            pl2_watts: 60,
+            sst_min: 20,
+            sst_max: 42,
+            ts_epp: 20,
+            win_epp: 15,
+            tctl_temp_c: 90,
+        };
+        svc.apply_profile(PowerProfile::OverclockSustained, Some(&custom_oc))
+            .unwrap();
+        assert_eq!(
+            svc.detect_live_state(true).unwrap().matched_profile,
+            Some(PowerProfile::OverclockSustained)
+        );
+        assert_eq!(
+            svc.detect_live_state(false).unwrap().matched_profile,
+            Some(PowerProfile::OverclockSustained)
+        );
+
+        // apply_custom_ac must succeed and call set_active_scheme even without SUB_INTEL_GFX
+        let before = *mock.active_set_calls.lock().unwrap();
+        let custom_msg = svc
+            .apply_custom_ac(CustomAcTuning {
+                boost_mode_ac: 3,
+                epp_ac: 40,
+                min_cpu_ac: 5,
+                max_cpu_ac: 100,
+                uhd_mode_ac: 2,
+                active_cooling_ac: true,
+            })
+            .unwrap();
+        assert!(custom_msg.contains("Custom AC diterapkan"));
+        assert_eq!(*mock.active_set_calls.lock().unwrap(), before + 1);
     }
 }

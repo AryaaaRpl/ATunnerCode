@@ -173,25 +173,47 @@ impl AppService {
     pub fn spawn_background_loops(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
         let svc = Arc::clone(self);
         tokio::spawn(async move {
-            // Prime first sample immediately
-            let _ = svc.sample_telemetry_once(true);
+            // Prime first sample on blocking pool
+            let prime_svc = Arc::clone(&svc);
+            let _ = tokio::task::spawn_blocking(move || prime_svc.sample_telemetry_once(true)).await;
             let mut st_elapsed_ms: u64 = 0;
             loop {
                 let cadence = svc.telemetry.current_cadence();
                 tokio::time::sleep(cadence).await;
                 let allow_heavy = cadence <= crate::telemetry::CADENCE_VISIBLE;
-                let snap = svc.sample_telemetry_once(allow_heavy);
 
                 st_elapsed_ms = st_elapsed_ms.saturating_add(cadence.as_millis() as u64);
-                if st_elapsed_ms >= 5_000 {
-                    let delta_sec = (st_elapsed_ms / 1_000) as u32;
+                let delta_sec = if st_elapsed_ms >= 5_000 {
+                    let d = (st_elapsed_ms / 1_000) as u32;
                     st_elapsed_ms %= 1_000;
-                    if svc.settings().screen_time_enabled {
-                        svc.screentime.sample(delta_sec, snap.is_on_ac);
+                    Some(d)
+                } else {
+                    None
+                };
+
+                let loop_svc = Arc::clone(&svc);
+                let _ = tokio::task::spawn_blocking(move || {
+                    let snap = loop_svc.sample_telemetry_once(allow_heavy);
+                    if let Some(secs) = delta_sec {
+                        if loop_svc.settings().screen_time_enabled {
+                            loop_svc.screentime.sample(secs, snap.is_on_ac);
+                        }
                     }
-                }
+                })
+                .await;
             }
         })
+    }
+
+    async fn run_blocking<T, F>(self: &Arc<Self>, f: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Arc<Self>) -> Result<T> + Send + 'static,
+    {
+        let svc = Arc::clone(self);
+        tokio::task::spawn_blocking(move || f(&svc))
+            .await
+            .map_err(|e| AppError::platform("tokio::spawn_blocking", e.to_string()))?
     }
 
     pub fn set_window_visible(&self, visible: bool) {
@@ -203,16 +225,18 @@ impl AppService {
         get_effective_preset_specs(&self.hardware, profile, &cfg)
     }
 
-    pub async fn detect_live_power_state(&self, is_on_ac: bool) -> Result<LivePowerState> {
-        self.power.detect_live_state(is_on_ac)
+    pub async fn detect_live_power_state(self: &Arc<Self>, is_on_ac: bool) -> Result<LivePowerState> {
+        self.run_blocking(move |s| s.power.detect_live_state(is_on_ac))
+            .await
     }
 
     pub fn detect_live_power_state_sync(&self, is_on_ac: bool) -> Result<LivePowerState> {
         self.power.detect_live_state(is_on_ac)
     }
 
-    pub async fn apply_power_profile(&self, profile: PowerProfile) -> Result<ApplyReport> {
-        self.apply_power_profile_sync(profile)
+    pub async fn apply_power_profile(self: &Arc<Self>, profile: PowerProfile) -> Result<ApplyReport> {
+        self.run_blocking(move |s| s.apply_power_profile_sync(profile))
+            .await
     }
 
     pub fn apply_power_profile_sync(&self, profile: PowerProfile) -> Result<ApplyReport> {
@@ -268,34 +292,43 @@ impl AppService {
         })
     }
 
-    pub async fn apply_custom_ac(&self, cfg: CustomAcTuning) -> Result<String> {
-        let _ = self.tweaks.ensure_initial_snapshot();
-        self.power.apply_custom_ac(cfg)
+    pub async fn apply_custom_ac(self: &Arc<Self>, cfg: CustomAcTuning) -> Result<String> {
+        self.run_blocking(move |s| {
+            let _ = s.tweaks.ensure_initial_snapshot();
+            s.power.apply_custom_ac(cfg)
+        })
+        .await
     }
 
     pub fn read_intel_dpst_enabled(&self) -> Result<Option<bool>> {
         self.power.read_intel_dpst_enabled()
     }
 
-    pub async fn set_intel_dpst(&self, enable: bool) -> Result<String> {
-        let _ = self.tweaks.ensure_initial_snapshot();
-        self.power.set_intel_dpst(enable)
+    pub async fn set_intel_dpst(self: &Arc<Self>, enable: bool) -> Result<String> {
+        self.run_blocking(move |s| {
+            let _ = s.tweaks.ensure_initial_snapshot();
+            s.power.set_intel_dpst(enable)
+        })
+        .await
     }
 
     pub async fn clean_memory(
-        &self,
+        self: &Arc<Self>,
         areas: MemoryArea,
         trigger: CleanTrigger,
         progress: mpsc::Sender<TaskProgress>,
     ) -> Result<MemoryCleanResult> {
-        let cfg = self.settings();
-        self.memory.optimize(
-            areas,
-            trigger,
-            cfg.safe_auto_clean_ssd_mode,
-            &cfg.excluded_processes,
-            Some(&progress),
-        )
+        self.run_blocking(move |s| {
+            let cfg = s.settings();
+            s.memory.optimize(
+                areas,
+                trigger,
+                cfg.safe_auto_clean_ssd_mode,
+                &cfg.excluded_processes,
+                Some(&progress),
+            )
+        })
+        .await
     }
 
     pub fn clean_memory_sync(
@@ -323,54 +356,100 @@ impl AppService {
         )
     }
 
-    pub async fn apply_vendor_tuning(&self, req: VendorTuningRequest) -> Result<String> {
-        let cfg = self.settings();
-        let status = self.vendor_status();
-        let msg = apply_vendor_request(
-            self.platform.tool_runner.as_ref(),
-            &self.hardware,
-            &cfg,
-            &status,
-            req,
-        )?;
-        let _ = self.update_settings(|s| match req {
-            VendorTuningRequest::IntelThrottleStop {
-                pl1_watts,
-                pl2_watts,
-                sst_min,
-                sst_max,
-                epp_value,
-                sync_mmio,
-                clamp_pl,
-            } => {
-                s.last_pl1_watts = pl1_watts;
-                s.last_pl2_watts = pl2_watts;
-                s.last_sst_min = sst_min;
-                s.last_sst_max = sst_max;
-                s.last_ts_epp = epp_value;
-                s.last_sync_mmio = sync_mmio;
-                s.last_clamp_pl = clamp_pl;
-            }
-            VendorTuningRequest::AmdRyzenAdj {
-                stapm_watts,
-                fast_watts,
-                tctl_temp_c,
-                ..
-            } => {
-                s.last_pl1_watts = stapm_watts;
-                s.last_pl2_watts = fast_watts;
-                s.ryzen_tctl_temp_c = tctl_temp_c;
-            }
-        });
-        Ok(msg)
+    pub async fn apply_vendor_tuning(self: &Arc<Self>, req: VendorTuningRequest) -> Result<String> {
+        self.run_blocking(move |s| {
+            let cfg = s.settings();
+            let status = s.vendor_status();
+            let msg = apply_vendor_request(
+                s.platform.tool_runner.as_ref(),
+                &s.hardware,
+                &cfg,
+                &status,
+                req,
+            )?;
+            let _ = s.update_settings(|settings| match req {
+                VendorTuningRequest::IntelThrottleStop {
+                    pl1_watts,
+                    pl2_watts,
+                    sst_min,
+                    sst_max,
+                    epp_value,
+                    sync_mmio,
+                    clamp_pl,
+                } => {
+                    settings.last_pl1_watts = pl1_watts;
+                    settings.last_pl2_watts = pl2_watts;
+                    settings.last_sst_min = sst_min;
+                    settings.last_sst_max = sst_max;
+                    settings.last_ts_epp = epp_value;
+                    settings.last_sync_mmio = sync_mmio;
+                    settings.last_clamp_pl = clamp_pl;
+                }
+                VendorTuningRequest::AmdRyzenAdj {
+                    stapm_watts,
+                    fast_watts,
+                    tctl_temp_c,
+                    ..
+                } => {
+                    settings.last_pl1_watts = stapm_watts;
+                    settings.last_pl2_watts = fast_watts;
+                    settings.ryzen_tctl_temp_c = tctl_temp_c;
+                }
+            });
+            Ok(msg)
+        })
+        .await
     }
 
     /// 15-second 3-stage thermal ceiling calibration using single-owner `TelemetryEngine`
     /// and Tier-2 vendor adapter (Intel ThrottleStop or AMD RyzenAdj).
     pub async fn run_thermal_calibration(
-        &self,
+        self: &Arc<Self>,
         progress: mpsc::Sender<TaskProgress>,
     ) -> Result<u32> {
+        use crate::vendor::VendorAdapterStatus;
+
+        struct CalibrationGuard {
+            service: Arc<AppService>,
+            prev_cfg: AppSettings,
+            prev_effective: EffectivePreset,
+            status: VendorAdapterStatus,
+            active_workers: Option<(Arc<AtomicBool>, Vec<std::thread::JoinHandle<()>>)>,
+            vendor_mutated: bool,
+        }
+
+        impl CalibrationGuard {
+            fn stop_workers(&mut self) {
+                if let Some((stop, workers)) = self.active_workers.take() {
+                    stop.store(true, Ordering::Relaxed);
+                    for w in workers {
+                        let _ = w.join();
+                    }
+                }
+            }
+
+            fn restore_prior_profile(&mut self) {
+                if self.vendor_mutated && self.status.available {
+                    self.vendor_mutated = false;
+                    let _ = apply_preset_to_vendor_if_available(
+                        self.service.platform.tool_runner.as_ref(),
+                        &self.service.hardware,
+                        &self.prev_cfg,
+                        &self.status,
+                        &self.prev_effective,
+                    );
+                }
+            }
+        }
+
+        impl Drop for CalibrationGuard {
+            fn drop(&mut self) {
+                self.stop_workers();
+                self.service.telemetry.set_high_priority_probe(false);
+                self.restore_prior_profile();
+            }
+        }
+
         self.telemetry.set_high_priority_probe(true);
         let base_tdp = self.hardware.baseline_tdp_watts.max(12);
         let stages = [
@@ -382,6 +461,17 @@ impl AppService {
         let base_clock_ghz = self.hardware.base_clock_ghz();
         let status = self.vendor_status();
         let cfg = self.settings();
+        let prev_profile = PowerProfile::parse_loose(&cfg.last_profile);
+        let prev_effective = get_effective_preset_specs(&self.hardware, prev_profile, &cfg);
+
+        let mut guard = CalibrationGuard {
+            service: Arc::clone(self),
+            prev_cfg: cfg.clone(),
+            prev_effective,
+            status: status.clone(),
+            active_workers: None,
+            vendor_mutated: false,
+        };
 
         for (idx, &watts) in stages.iter().enumerate() {
             let pct = (15 + idx * 28) as u8;
@@ -395,6 +485,7 @@ impl AppService {
             ));
 
             if status.available {
+                guard.vendor_mutated = true;
                 let test_preset = EffectivePreset {
                     profile: PowerProfile::PerformanceGaming,
                     pl1_watts: watts,
@@ -406,13 +497,19 @@ impl AppService {
                     tctl_temp_c: cfg.ryzen_tctl_temp_c,
                     is_custom_override: false,
                 };
-                let _ = apply_preset_to_vendor_if_available(
-                    self.platform.tool_runner.as_ref(),
-                    &self.hardware,
-                    &cfg,
-                    &status,
-                    &test_preset,
-                );
+                let svc_c = Arc::clone(self);
+                let cfg_c = cfg.clone();
+                let status_c = status.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    apply_preset_to_vendor_if_available(
+                        svc_c.platform.tool_runner.as_ref(),
+                        &svc_c.hardware,
+                        &cfg_c,
+                        &status_c,
+                        &test_preset,
+                    )
+                })
+                .await;
             }
 
             let stop = Arc::new(AtomicBool::new(false));
@@ -431,20 +528,22 @@ impl AppService {
                     std::hint::black_box(x);
                 }));
             }
+            guard.active_workers = Some((stop, workers));
 
             let mut throttle_drops = 0u32;
             for _ in 0..4 {
                 tokio::time::sleep(Duration::from_millis(950)).await;
-                let sample = self.telemetry.sample_once(true);
-                if sample.load_percent >= 45.0 && sample.current_ghz() < base_clock_ghz * 0.90 {
-                    throttle_drops += 1;
+                let svc_c = Arc::clone(self);
+                if let Ok(sample) =
+                    tokio::task::spawn_blocking(move || svc_c.telemetry.sample_once(true)).await
+                {
+                    if sample.load_percent >= 45.0 && sample.current_ghz() < base_clock_ghz * 0.90 {
+                        throttle_drops += 1;
+                    }
                 }
             }
 
-            stop.store(true, Ordering::Relaxed);
-            for w in workers {
-                let _ = w.join();
-            }
+            guard.stop_workers();
 
             if throttle_drops <= 1 {
                 best_stable = watts;
@@ -454,6 +553,23 @@ impl AppService {
         }
 
         self.telemetry.set_high_priority_probe(false);
+        if guard.vendor_mutated && guard.status.available {
+            guard.vendor_mutated = false;
+            let svc_c = Arc::clone(self);
+            let prev_cfg_c = guard.prev_cfg.clone();
+            let status_c = guard.status.clone();
+            let prev_eff_c = guard.prev_effective.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                apply_preset_to_vendor_if_available(
+                    svc_c.platform.tool_runner.as_ref(),
+                    &svc_c.hardware,
+                    &prev_cfg_c,
+                    &status_c,
+                    &prev_eff_c,
+                )
+            })
+            .await;
+        }
         self.update_settings(|s| {
             s.thermal_ceiling_watts = best_stable;
         })?;
@@ -465,48 +581,56 @@ impl AppService {
         Ok(best_stable)
     }
 
-    pub async fn apply_tweaks(&self, cfg: TweaksSelection) -> Result<Vec<String>> {
-        self.tweaks.apply_tweaks(cfg)
+    pub async fn apply_tweaks(self: &Arc<Self>, cfg: TweaksSelection) -> Result<Vec<String>> {
+        self.run_blocking(move |s| s.tweaks.apply_tweaks(cfg)).await
     }
 
-    pub async fn restore_defaults(&self) -> Result<Vec<String>> {
-        self.tweaks.restore_defaults()
+    pub async fn restore_defaults(self: &Arc<Self>) -> Result<Vec<String>> {
+        self.run_blocking(|s| s.tweaks.restore_defaults()).await
     }
 
-    pub async fn query_autostart(&self) -> Result<bool> {
-        self.tweaks.query_autostart()
+    pub async fn query_autostart(self: &Arc<Self>) -> Result<bool> {
+        self.run_blocking(|s| s.tweaks.query_autostart()).await
     }
 
-    pub async fn set_autostart(&self, enable: bool) -> Result<String> {
-        self.tweaks.set_autostart(enable)
+    pub async fn set_autostart(self: &Arc<Self>, enable: bool) -> Result<String> {
+        self.run_blocking(move |s| s.tweaks.set_autostart(enable))
+            .await
     }
 
-    pub async fn collect_health_report(&self) -> Result<HealthReport> {
-        let vendor = self.vendor_status();
-        self.health
-            .collect_report(&vendor.display_name, vendor.available)
+    pub async fn collect_health_report(self: &Arc<Self>) -> Result<HealthReport> {
+        self.run_blocking(|s| {
+            let vendor = s.vendor_status();
+            s.health
+                .collect_report(&vendor.display_name, vendor.available)
+        })
+        .await
     }
 
-    pub async fn clean_temp_folders(&self) -> Result<f64> {
-        self.health.clean_temp_folders()
+    pub async fn clean_temp_folders(self: &Arc<Self>) -> Result<f64> {
+        self.run_blocking(|s| s.health.clean_temp_folders()).await
     }
 
-    pub async fn detect_battery_threshold(&self) -> Result<BatteryThresholdStatus> {
-        self.battery_threshold.detect(&self.hardware)
+    pub async fn detect_battery_threshold(self: &Arc<Self>) -> Result<BatteryThresholdStatus> {
+        self.run_blocking(|s| s.battery_threshold.detect(&s.hardware))
+            .await
     }
 
     pub async fn apply_battery_threshold(
-        &self,
+        self: &Arc<Self>,
         enable: bool,
         start: u8,
         stop: u8,
     ) -> Result<String> {
-        let msg = self.battery_threshold.apply(enable, start, stop)?;
-        let _ = self.update_settings(|s| {
-            s.battery_care_start_pct = start;
-            s.battery_care_stop_pct = stop;
-        });
-        Ok(msg)
+        self.run_blocking(move |s| {
+            let msg = s.battery_threshold.apply(enable, start, stop)?;
+            let _ = s.update_settings(|settings| {
+                settings.battery_care_start_pct = start;
+                settings.battery_care_stop_pct = stop;
+            });
+            Ok(msg)
+        })
+        .await
     }
 
     pub fn screen_time_today(&self) -> ScreenTimeTodayView {
@@ -575,7 +699,7 @@ impl AppService {
     /// updates `auto_clean_threshold_percent`, and applies BOTH Tier-1 Windows power plan and
     /// Tier-2 vendor adapter (Intel ThrottleStop or AMD RyzenAdj)!
     pub async fn apply_ai_recommendation(
-        &self,
+        self: &Arc<Self>,
         rec: &AiPresetRecommendation,
     ) -> Result<ApplyReport> {
         let mut clamped = rec.clone();
@@ -768,6 +892,7 @@ mod tests {
             Ok(SystemPowerStatus {
                 is_on_ac: true,
                 battery_percent: 85,
+                has_battery: true,
             })
         }
         fn system_times(&self) -> Result<SystemTimes> {
@@ -982,6 +1107,73 @@ mod tests {
                 "90"
             ]
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn thermal_calibration_restores_prior_profile_and_cleans_up_on_drop() {
+        let dir = std::env::temp_dir().join(format!("atunner_calib_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let fake_ryzenadj = dir.join("ryzenadj.exe");
+        fs::write(&fake_ryzenadj, b"MZ").unwrap();
+
+        let mock = Arc::new(FullMock::new());
+        let bundle = PlatformBundle {
+            power: mock.clone(),
+            memory: mock.clone(),
+            telemetry: mock.clone(),
+            hardware: mock.clone(),
+            tweaks: mock.clone(),
+            battery_threshold: mock.clone(),
+            activity: mock.clone(),
+            secrets: mock.clone(),
+            tool_runner: mock.clone(),
+            notification: mock.clone(),
+            exe_path: dir.join("ATunnerCode.exe"),
+        };
+
+        let paths = ConfigPaths::from_dirs(dir.join("appdata"), dir.join("logs"));
+        let svc = AppService::initialize_with_paths(bundle, paths, None).unwrap();
+        svc.update_settings(|s| {
+            s.ryzenadj_path = fake_ryzenadj.to_string_lossy().to_string();
+            s.last_profile = "BatteryEco".into();
+        })
+        .unwrap();
+
+        let prev_expected = svc.effective_preset(PowerProfile::BatteryEco);
+        let (tx, _rx) = mpsc::channel(8);
+
+        // Cancel calibration mid-flight to verify RAII Drop guard cleanup & profile restore
+        let fut = svc.run_thermal_calibration(tx);
+        tokio::select! {
+            _ = fut => panic!("calibration should not finish in 150ms"),
+            _ = tokio::time::sleep(Duration::from_millis(150)) => {}
+        }
+
+        assert_eq!(svc.telemetry.current_cadence(), crate::telemetry::CADENCE_VISIBLE);
+        let runs = mock.tool_runs.lock().unwrap();
+        assert!(
+            runs.len() >= 2,
+            "expected stress push followed by prior-profile restore, got {:?}",
+            runs.len()
+        );
+        let last = runs.last().unwrap();
+        assert_eq!(
+            last.args,
+            vec![
+                "--stapm-limit",
+                &(prev_expected.pl1_watts * 1000).to_string(),
+                "--fast-limit",
+                &(prev_expected.pl2_watts * 1000).to_string(),
+                "--slow-limit",
+                &(((f64::from(prev_expected.pl1_watts) + f64::from(prev_expected.pl2_watts)) * 0.5).round() as u32 * 1000).to_string(),
+                "--tctl-temp",
+                &prev_expected.tctl_temp_c.to_string(),
+            ]
+        );
+        drop(runs);
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use atunner_core::error::{AppError, Result};
@@ -45,6 +45,7 @@ pub struct SingleInstanceGuard {
     mutex_handle: HANDLE,
     event_handle: HANDLE,
     shutdown: Arc<AtomicBool>,
+    listener: Mutex<Option<thread::JoinHandle<()>>>,
 }
 
 // Handles are kernel synchronization objects closed on Drop.
@@ -80,14 +81,19 @@ impl SingleInstanceGuard {
             mutex_handle: mutex,
             event_handle: event,
             shutdown: Arc::new(AtomicBool::new(false)),
+            listener: Mutex::new(None),
         }))
     }
 
     /// Spawns the IPC wake listener thread that invokes `on_wake` whenever a second `.exe` launches.
     pub fn start_focus_listener(&self, on_wake: impl Fn() + Send + 'static) {
+        let mut guard = self.listener.lock().unwrap_or_else(|p| p.into_inner());
+        if guard.is_some() {
+            return;
+        }
         let raw_event = self.event_handle.0 as usize;
         let shutdown = Arc::clone(&self.shutdown);
-        let _ = thread::Builder::new()
+        if let Ok(handle) = thread::Builder::new()
             .name("atunner-ipc-wake".into())
             .spawn(move || {
                 let handle = HANDLE(raw_event as *mut core::ffi::c_void);
@@ -100,7 +106,10 @@ impl SingleInstanceGuard {
                         on_wake();
                     }
                 }
-            });
+            })
+        {
+            *guard = Some(handle);
+        }
     }
 }
 
@@ -110,6 +119,18 @@ impl Drop for SingleInstanceGuard {
         if !self.event_handle.is_invalid() {
             unsafe {
                 let _ = SetEvent(self.event_handle);
+            }
+        }
+        if let Some(handle) = self
+            .listener
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
+        {
+            let _ = handle.join();
+        }
+        if !self.event_handle.is_invalid() {
+            unsafe {
                 let _ = CloseHandle(self.event_handle);
             }
         }

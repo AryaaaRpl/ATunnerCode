@@ -217,7 +217,9 @@ impl MemoryBackend for WinMemoryBackend {
                 continue;
             }
             if let Some(stem) = Self::query_process_stem_lower(pid) {
-                if excluded_lower.contains(&stem) {
+                if excluded_lower.contains(&stem)
+                    || excluded_lower.contains(&format!("{}.exe", stem))
+                {
                     continue;
                 }
             }

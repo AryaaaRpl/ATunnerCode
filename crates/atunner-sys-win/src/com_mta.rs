@@ -406,8 +406,8 @@ impl MtaState {
             ));
         };
         let prop_name = crate::win_util::to_wide_null("AutoTuningLevelLocal");
-        let val = VARIANT::from(level as i32);
-        unsafe { obj.Put(PCWSTR(prop_name.as_ptr()), 0, &val, VT_I4.0 as i32) }
+        let val = VARIANT::from(level.min(255) as u8);
+        unsafe { obj.Put(PCWSTR(prop_name.as_ptr()), 0, &val, 0) }
             .map_err(|e| AppError::platform("MSFT_NetTCPSetting::Put", e.to_string()))?;
         unsafe {
             svc.PutInstance(
@@ -440,8 +440,16 @@ impl MtaState {
             .map_err(|e| AppError::platform("ITaskService::GetFolder", e.to_string()))?;
 
         if !enable {
-            let _ = unsafe { folder.DeleteTask(&BSTR::from(task_name), 0) };
-            return Ok(());
+            match unsafe { folder.DeleteTask(&BSTR::from(task_name), 0) } {
+                Ok(()) => return Ok(()),
+                Err(e) => {
+                    let code = e.code().0 as u32;
+                    if code == 0x8007_0002 || code == 2 {
+                        return Ok(());
+                    }
+                    return Err(AppError::platform("ITaskFolder::DeleteTask", e.to_string()));
+                }
+            }
         }
 
         let def = unsafe { ts.NewTask(0) }

@@ -2,6 +2,7 @@
 
 mod app;
 mod audio;
+mod modal_focus;
 mod pages;
 mod state;
 mod theme;
@@ -39,9 +40,13 @@ fn main() -> ExitCode {
     };
 
     // 3. Daily rotating file logs (%LOCALAPPDATA%\ATunnerCode\logs) + tracing ring buffer.
-    let _log_guard = ConfigPaths::resolve_default()
-        .ok()
-        .map(|paths| init_logging(&paths.logs_dir));
+    let (log_ring, _log_guard) = match ConfigPaths::resolve_default() {
+        Ok(paths) => {
+            let (ring, guard) = init_logging(&paths.logs_dir);
+            (Some(ring), guard)
+        }
+        Err(_) => (None, None),
+    };
 
     // 4. Initialize native Windows platform bundle & AppService facade.
     let bundle = WinPlatform::create_bundle();
@@ -69,7 +74,7 @@ fn main() -> ExitCode {
     let _keep_alive = instance_guard;
 
     let run_result = iced::daemon(
-        move || App::new(Arc::clone(&service), Arc::clone(&wake_flag)),
+        move || App::new(Arc::clone(&service), Arc::clone(&wake_flag), log_ring.clone()),
         App::update,
         App::view,
     )

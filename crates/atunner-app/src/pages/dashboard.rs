@@ -1,9 +1,8 @@
 //! Page 0: Dashboard — Pitwall Telemetry, 2D Oscilloscope, 4 Adaptive Mode Cards & Quick Optimize.
 
 use atunner_core::power::PowerProfile;
-use atunner_core::security::OfficialUrl;
-use iced::widget::{button, column, container, row, space, text};
-use iced::{Alignment, Color, Element, Length};
+use iced::widget::{button, column, container, mouse_area, row, space, text};
+use iced::{mouse, Alignment, Color, Element, Length};
 
 use crate::pages::common;
 use crate::state::{Message, UiState};
@@ -19,7 +18,7 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
             let banner = container(
                 row![
                     text(format!(
-                        "Update Tersedia: v{} (Saat ini v{}) — Klik untuk unduh di GitHub Releases.",
+                        "Update Tersedia: v{} (Saat ini v{}) — Klik untuk membuka halaman rilis di GitHub.",
                         up.latest_version, up.current_version
                     ))
                     .size(12)
@@ -28,7 +27,7 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
                     button(text("Download Update (GitHub)").size(11.5))
                         .padding([6, 12])
                         .style(theme::accent_button(theme::ACCENT_VOLT, theme::ACCENT_VOLT))
-                        .on_press(Message::OpenOfficialUrl(OfficialUrl::AtunnerReleases)),
+                        .on_press(Message::OpenUpdateUrl(up.release_url.clone())),
                 ]
                 .spacing(12)
                 .align_y(Alignment::Center),
@@ -39,7 +38,11 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
                 theme::UPDATE_BANNER_BG,
                 theme::ACCENT_BLUE,
             ));
-            root = root.push(banner);
+            root = root.push(
+                mouse_area(banner)
+                    .on_press(Message::OpenUpdateUrl(up.release_url.clone()))
+                    .interaction(mouse::Interaction::Pointer),
+            );
         }
     }
 
@@ -149,17 +152,22 @@ fn build_oscilloscope_card(state: &UiState) -> Element<'_, Message> {
         .temp_celsius
         .map(|t| format!("{t:.1}°C"))
         .unwrap_or_else(|| "--°C".into());
-    let src_txt = if snap.is_on_ac { "AC" } else { "Baterai" };
+    let src_txt = if !snap.has_battery {
+        "AC (tanpa baterai)".to_string()
+    } else if snap.is_on_ac {
+        format!("AC ({}%)", snap.battery_percent)
+    } else {
+        format!("Baterai ({}%)", snap.battery_percent)
+    };
 
     let live_line = format!(
-        "Frekuensi: {:.2} GHz  •  Load: {:.0}%  •  Suhu: {}  •  Daya: {:.1}W ({})  •  {} ({}%)",
+        "Frekuensi: {:.2} GHz  •  Load: {:.0}%  •  Suhu: {}  •  Daya: {:.1}W ({})  •  {}",
         snap.current_ghz(),
         snap.load_percent,
         temp_txt,
         snap.power_draw_watts,
         snap.power_draw_source.label(),
-        src_txt,
-        snap.battery_percent
+        src_txt
     );
 
     let axis_top = row![
@@ -342,9 +350,9 @@ fn build_right_metrics(state: &UiState) -> Element<'_, Message> {
 
 fn mode_card(state: &UiState, profile: PowerProfile) -> Element<'_, Message> {
     let preset = state.effective_presets.get(&profile);
-    let (pl1, pl2, is_custom) = preset
-        .map(|p| (p.pl1_watts, p.pl2_watts, p.is_custom_override))
-        .unwrap_or((15, 25, false));
+    let (pl1, pl2, is_custom, win_epp) = preset
+        .map(|p| (p.pl1_watts, p.pl2_watts, p.is_custom_override, p.win_epp))
+        .unwrap_or((15, 25, false, 50));
 
     let (icon_kind, accent, tag_prefix, title, desc, btn_prefix, perf_ratio, eff_ratio) =
         match profile {
@@ -353,7 +361,7 @@ fn mode_card(state: &UiState, profile: PowerProfile) -> Element<'_, Message> {
                 theme::ACCENT_GREEN,
                 "Quiet ",
                 "Hemat Baterai (Quiet)",
-                format!("PL1 {pl1}W / PL2 {pl2}W • WinEPP 66 • Kipas senyap & suhu adem."),
+                format!("PL1 {pl1}W / PL2 {pl2}W • WinEPP {win_epp} • Kipas senyap & suhu adem."),
                 "Terapkan Hemat",
                 0.45f32,
                 0.95f32,
@@ -363,7 +371,7 @@ fn mode_card(state: &UiState, profile: PowerProfile) -> Element<'_, Message> {
                 theme::ACCENT_BLUE,
                 "Sweet ",
                 "Harian Seimbang",
-                format!("PL1 {pl1}W / PL2 {pl2}W • WinEPP 35 • Kerja, browsing & coding mulus."),
+                format!("PL1 {pl1}W / PL2 {pl2}W • WinEPP {win_epp} • Kerja, browsing & coding mulus."),
                 "Terapkan Seimbang",
                 0.72,
                 0.72,
@@ -373,7 +381,7 @@ fn mode_card(state: &UiState, profile: PowerProfile) -> Element<'_, Message> {
                 theme::ACCENT_AMBER,
                 "Turbo ",
                 "Performa / Gaming",
-                format!("PL1 {pl1}W / PL2 {pl2}W • EPP 0 • iGPU Max & Active Cooling."),
+                format!("PL1 {pl1}W / PL2 {pl2}W • WinEPP {win_epp} • iGPU Max & Active Cooling."),
                 "Terapkan Performa",
                 0.88,
                 0.40,
@@ -383,7 +391,7 @@ fn mode_card(state: &UiState, profile: PowerProfile) -> Element<'_, Message> {
                 theme::ACCENT_RED,
                 "OC ",
                 "Overclock Performa (Cooler Optimal)",
-                format!("PL1 {pl1}W / PL2 {pl2}W • Min/Max 100% • EPP 0 & ASPM Off."),
+                format!("PL1 {pl1}W / PL2 {pl2}W • Min/Max 100% • WinEPP {win_epp} & ASPM Off."),
                 "Aktifkan Overclock",
                 1.00,
                 0.20,

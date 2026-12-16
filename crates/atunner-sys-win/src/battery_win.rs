@@ -58,12 +58,15 @@ impl BatteryThresholdBackend for WinBatteryThresholdBackend {
         if hw.manufacturer.to_ascii_uppercase().contains("LENOVO") {
             if let Ok(Some(setting)) = self.com.query_lenovo_bios_battery() {
                 return Ok(BatteryThresholdStatus {
-                    hardware_supported: true,
-                    backend_name: "Lenovo BIOS WMI (Lenovo_BiosSetting)".into(),
+                    hardware_supported: false,
+                    backend_name: "Lenovo BIOS WMI (Read-Only — perlu driver PWRMGRV)".into(),
                     threshold_enabled: false,
                     start_percent: 40,
                     stop_percent: 80,
-                    notes: format!("Terdeteksi setting baterai Lenovo BIOS WMI: {}", setting),
+                    notes: format!(
+                        "Terdeteksi setting baterai Lenovo BIOS WMI ({}), namun driver Lenovo Power Management (PWRMGRV) diperlukan untuk menulis Charge Threshold hardware; menggunakan Smart Battery Alert.",
+                        setting
+                    ),
                 });
             }
         }

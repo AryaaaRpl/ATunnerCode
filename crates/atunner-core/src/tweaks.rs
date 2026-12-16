@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
 use crate::config::atomic_write_json;
-use crate::error::Result;
+use crate::error::{AppError, Result};
 use crate::ports::{PowerBackend, RegHive, ServiceStartMode, TweaksBackend};
 use crate::power::ALL_MANAGED_POWER_SETTINGS;
 
@@ -297,116 +297,158 @@ impl TweaksService {
         let mut log = Vec::new();
 
         if self.snapshot_path.exists() {
-            let raw = fs::read_to_string(&self.snapshot_path)?;
-            let snap: SystemSnapshot = serde_json::from_str(&raw)?;
+            match fs::read_to_string(&self.snapshot_path)
+                .map_err(AppError::from)
+                .and_then(|raw| serde_json::from_str::<SystemSnapshot>(&raw).map_err(AppError::from))
+            {
+                Ok(snap) => {
+                    // 1. Restore services (best-effort)
+                    for (svc_name, mode_str) in &snap.services {
+                        let (mode, desired_running) = match mode_str.as_str() {
+                            "disabled" => (ServiceStartMode::Disabled, false),
+                            "manual" => (ServiceStartMode::Manual, false),
+                            _ => (ServiceStartMode::Auto, true),
+                        };
+                        match self
+                            .tweaks_backend
+                            .set_service_startup(svc_name, mode, desired_running)
+                        {
+                            Ok(()) => {
+                                log.push(format!("Service {} restored -> {}", svc_name, mode.as_str()))
+                            }
+                            Err(e) => {
+                                warn!(service = svc_name, error = %e, "Service restore warning");
+                                log.push(format!("Service {} restore warning: {}", svc_name, e));
+                            }
+                        }
+                    }
 
-            // 1. Restore services
-            for (svc_name, mode_str) in &snap.services {
-                let (mode, desired_running) = match mode_str.as_str() {
-                    "disabled" => (ServiceStartMode::Disabled, false),
-                    "manual" => (ServiceStartMode::Manual, false),
-                    _ => (ServiceStartMode::Auto, true),
-                };
-                match self
-                    .tweaks_backend
-                    .set_service_startup(svc_name, mode, desired_running)
-                {
-                    Ok(()) => log.push(format!("Service {} restored -> {}", svc_name, mode.as_str())),
-                    Err(e) => log.push(format!("Service {} restore warning: {}", svc_name, e)),
+                    // 2. Restore AllowTelemetry, PowerThrottlingOff, GameBar (best-effort)
+                    self.restore_optional_dword(
+                        RegHive::LocalMachine,
+                        REG_DATA_COLLECTION,
+                        "AllowTelemetry",
+                        snap.registry.allow_telemetry,
+                        &mut log,
+                    );
+                    self.restore_optional_dword(
+                        RegHive::LocalMachine,
+                        REG_POWER_THROTTLING,
+                        "PowerThrottlingOff",
+                        snap.registry.power_throttling_off,
+                        &mut log,
+                    );
+                    self.restore_optional_dword(
+                        RegHive::CurrentUser,
+                        REG_GAME_BAR,
+                        "AllowAutoGameMode",
+                        snap.registry.allow_auto_game_mode,
+                        &mut log,
+                    );
+                    self.restore_optional_dword(
+                        RegHive::CurrentUser,
+                        REG_GAME_BAR,
+                        "AutoGameModeEnabled",
+                        snap.registry.auto_game_mode_enabled,
+                        &mut log,
+                    );
+
+                    // 3. Restore TCP Nagle keys per interface (best-effort)
+                    for iface in &snap.registry.tcp_interfaces {
+                        let path = format!(r"{}\{}", REG_TCP_INTERFACES_BASE, iface.guid);
+                        self.restore_optional_dword(
+                            RegHive::LocalMachine,
+                            &path,
+                            "TcpAckFrequency",
+                            iface.tcp_ack_frequency,
+                            &mut log,
+                        );
+                        self.restore_optional_dword(
+                            RegHive::LocalMachine,
+                            &path,
+                            "TCPNoDelay",
+                            iface.tcp_no_delay,
+                            &mut log,
+                        );
+                    }
+
+                    // 4. Restore TCP AutoTuning via WMI if captured (best-effort)
+                    if let Some(level) = snap.tcp_autotuning_level {
+                        match self.tweaks_backend.write_tcp_autotuning(level) {
+                            Ok(()) => log.push(format!("TCP AutoTuning restored -> {}", level)),
+                            Err(e) => {
+                                warn!(error = %e, "TCP AutoTuning restore warning");
+                                log.push(format!("TCP AutoTuning restore warning: {}", e));
+                            }
+                        }
+                    }
+
+                    // 5. Restore Intel DPST raw FeatureTestControl values (best-effort)
+                    for dpst in &snap.registry.intel_dpst {
+                        match self
+                            .power_backend
+                            .write_intel_dpst_raw(&dpst.subkey, dpst.feature_test_control)
+                        {
+                            Ok(()) => log.push(format!(
+                                "Intel DPST [{}] restored -> 0x{:X}",
+                                dpst.subkey, dpst.feature_test_control
+                            )),
+                            Err(e) => {
+                                warn!(subkey = %dpst.subkey, error = %e, "Intel DPST restore warning");
+                                log.push(format!(
+                                    "Intel DPST [{}] restore warning: {}",
+                                    dpst.subkey, e
+                                ));
+                            }
+                        }
+                    }
+
+                    // 6. Restore Power Plan AC/DC values and active scheme (best-effort)
+                    for pv in &snap.power_values {
+                        if let Err(e) = self.power_backend.write_value(
+                            &snap.active_scheme_guid,
+                            &pv.subgroup,
+                            &pv.setting,
+                            true,
+                            pv.ac,
+                        ) {
+                            warn!(setting = %pv.setting, error = %e, "Power AC restore warning");
+                            log.push(format!("Power AC [{}] restore warning: {}", pv.setting, e));
+                        }
+                        if let Err(e) = self.power_backend.write_value(
+                            &snap.active_scheme_guid,
+                            &pv.subgroup,
+                            &pv.setting,
+                            false,
+                            pv.dc,
+                        ) {
+                            warn!(setting = %pv.setting, error = %e, "Power DC restore warning");
+                            log.push(format!("Power DC [{}] restore warning: {}", pv.setting, e));
+                        }
+                    }
+                    if let Err(e) = self
+                        .power_backend
+                        .set_active_scheme(&snap.active_scheme_guid)
+                    {
+                        warn!(scheme = %snap.active_scheme_guid, error = %e, "Active scheme restore warning");
+                        log.push(format!("Active power scheme restore warning: {}", e));
+                    }
+                    log.push("Seluruh pengaturan Windows dipulihkan dari snapshot awal.".into());
+                    return Ok(log);
+                }
+                Err(e) => {
+                    warn!(
+                        path = %self.snapshot_path.display(),
+                        error = %e,
+                        "Corrupt snapshot.json detected; quarantining and falling back to Windows defaults"
+                    );
+                    crate::config::quarantine_corrupt_file(&self.snapshot_path);
+                    log.push(format!(
+                        "snapshot.json rusak dikarantina ({}); memulihkan default aman Windows.",
+                        e
+                    ));
                 }
             }
-
-            // 2. Restore AllowTelemetry, PowerThrottlingOff, GameBar
-            self.restore_optional_dword(
-                RegHive::LocalMachine,
-                REG_DATA_COLLECTION,
-                "AllowTelemetry",
-                snap.registry.allow_telemetry,
-                &mut log,
-            )?;
-            self.restore_optional_dword(
-                RegHive::LocalMachine,
-                REG_POWER_THROTTLING,
-                "PowerThrottlingOff",
-                snap.registry.power_throttling_off,
-                &mut log,
-            )?;
-            self.restore_optional_dword(
-                RegHive::CurrentUser,
-                REG_GAME_BAR,
-                "AllowAutoGameMode",
-                snap.registry.allow_auto_game_mode,
-                &mut log,
-            )?;
-            self.restore_optional_dword(
-                RegHive::CurrentUser,
-                REG_GAME_BAR,
-                "AutoGameModeEnabled",
-                snap.registry.auto_game_mode_enabled,
-                &mut log,
-            )?;
-
-            // 3. Restore TCP Nagle keys per interface
-            for iface in &snap.registry.tcp_interfaces {
-                let path = format!(r"{}\{}", REG_TCP_INTERFACES_BASE, iface.guid);
-                self.restore_optional_dword(
-                    RegHive::LocalMachine,
-                    &path,
-                    "TcpAckFrequency",
-                    iface.tcp_ack_frequency,
-                    &mut log,
-                )?;
-                self.restore_optional_dword(
-                    RegHive::LocalMachine,
-                    &path,
-                    "TCPNoDelay",
-                    iface.tcp_no_delay,
-                    &mut log,
-                )?;
-            }
-
-            // 4. Restore TCP AutoTuning via WMI if captured
-            if let Some(level) = snap.tcp_autotuning_level {
-                match self.tweaks_backend.write_tcp_autotuning(level) {
-                    Ok(()) => log.push(format!("TCP AutoTuning restored -> {}", level)),
-                    Err(e) => log.push(format!("TCP AutoTuning restore warning: {}", e)),
-                }
-            }
-
-            // 5. Restore Intel DPST raw FeatureTestControl values
-            for dpst in &snap.registry.intel_dpst {
-                match self
-                    .power_backend
-                    .write_intel_dpst_raw(&dpst.subkey, dpst.feature_test_control)
-                {
-                    Ok(()) => log.push(format!(
-                        "Intel DPST [{}] restored -> 0x{:X}",
-                        dpst.subkey, dpst.feature_test_control
-                    )),
-                    Err(e) => log.push(format!("Intel DPST [{}] restore warning: {}", dpst.subkey, e)),
-                }
-            }
-
-            // 6. Restore Power Plan AC/DC values and active scheme
-            for pv in &snap.power_values {
-                let _ = self.power_backend.write_value(
-                    &snap.active_scheme_guid,
-                    &pv.subgroup,
-                    &pv.setting,
-                    true,
-                    pv.ac,
-                );
-                let _ = self.power_backend.write_value(
-                    &snap.active_scheme_guid,
-                    &pv.subgroup,
-                    &pv.setting,
-                    false,
-                    pv.dc,
-                );
-            }
-            let _ = self.power_backend.set_active_scheme(&snap.active_scheme_guid);
-            log.push("Seluruh pengaturan Windows dipulihkan dari snapshot awal.".into());
-            return Ok(log);
         }
 
         // Fallback when no snapshot exists yet
@@ -458,18 +500,23 @@ impl TweaksService {
         name: &str,
         original: Option<u32>,
         log: &mut Vec<String>,
-    ) -> Result<()> {
+    ) {
         match original {
-            Some(v) => {
-                self.tweaks_backend.write_reg_dword(hive, path, name, v)?;
-                log.push(format!("Registry {} restored -> {}", name, v));
-            }
-            None => {
-                self.tweaks_backend.delete_reg_value(hive, path, name)?;
-                log.push(format!("Registry {} deleted (originally absent)", name));
-            }
+            Some(v) => match self.tweaks_backend.write_reg_dword(hive, path, name, v) {
+                Ok(()) => log.push(format!("Registry {} restored -> {}", name, v)),
+                Err(e) => {
+                    warn!(name = name, error = %e, "Registry restore warning");
+                    log.push(format!("Registry {} restore warning: {}", name, e));
+                }
+            },
+            None => match self.tweaks_backend.delete_reg_value(hive, path, name) {
+                Ok(()) => log.push(format!("Registry {} deleted (originally absent)", name)),
+                Err(e) => {
+                    warn!(name = name, error = %e, "Registry delete restore warning");
+                    log.push(format!("Registry {} restore warning: {}", name, e));
+                }
+            },
         }
-        Ok(())
     }
 
     pub fn query_autostart(&self) -> Result<bool> {
@@ -711,6 +758,103 @@ mod tests {
             None
         );
         assert_eq!(*tw.tcp_level.lock().unwrap(), Some(3));
+        assert_eq!(*pw.dpst.lock().unwrap(), 0x9200);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrupt_snapshot_is_quarantined_and_best_effort_restore_runs_all_phases() {
+        use crate::error::AppError;
+
+        let dir = std::env::temp_dir().join(format!("atunner_snap_corrupt_{}", std::process::id()));
+        let snap_path = dir.join("snapshot.json");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&snap_path, "{ corrupt json").unwrap();
+
+        let tw = Arc::new(MockTweaks::new());
+        let pw = Arc::new(MockPower {
+            dpst: Mutex::new(0x9200),
+            values: Mutex::new(HashMap::new()),
+        });
+        let svc = TweaksService::new(
+            tw.clone(),
+            pw.clone(),
+            snap_path.clone(),
+            PathBuf::from(r"C:\ATunnerCode.exe"),
+        );
+
+        let log = svc.restore_defaults().unwrap();
+        assert!(log.iter().any(|l| l.contains("snapshot.json rusak dikarantina")));
+        assert!(!snap_path.exists());
+        assert!(fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .any(|e| e.file_name().to_string_lossy().starts_with("snapshot.json.corrupt.")));
+        assert_eq!(*tw.tcp_level.lock().unwrap(), Some(4));
+
+        // Now verify single registry failure does not abort phases 3..6
+        struct FailingRegTweaks {
+            inner: MockTweaks,
+        }
+        impl TweaksBackend for FailingRegTweaks {
+            fn get_service_state(&self, name: &str) -> Result<ServiceState> {
+                self.inner.get_service_state(name)
+            }
+            fn set_service_startup(&self, name: &str, mode: ServiceStartMode, r: bool) -> Result<()> {
+                self.inner.set_service_startup(name, mode, r)
+            }
+            fn read_reg_dword(&self, hive: RegHive, path: &str, name: &str) -> Result<Option<u32>> {
+                self.inner.read_reg_dword(hive, path, name)
+            }
+            fn write_reg_dword(&self, hive: RegHive, path: &str, name: &str, val: u32) -> Result<()> {
+                if name == "AutoGameModeEnabled" {
+                    return Err(AppError::platform("RegSetValueExW", "ACCESS_DENIED"));
+                }
+                self.inner.write_reg_dword(hive, path, name, val)
+            }
+            fn delete_reg_value(&self, hive: RegHive, path: &str, name: &str) -> Result<()> {
+                if name == "AllowTelemetry" {
+                    return Err(AppError::platform("RegDeleteValueW", "ACCESS_DENIED"));
+                }
+                self.inner.delete_reg_value(hive, path, name)
+            }
+            fn list_active_tcp_interfaces(&self) -> Result<Vec<String>> {
+                self.inner.list_active_tcp_interfaces()
+            }
+            fn read_tcp_autotuning(&self) -> Result<Option<u32>> {
+                self.inner.read_tcp_autotuning()
+            }
+            fn write_tcp_autotuning(&self, level: u32) -> Result<()> {
+                self.inner.write_tcp_autotuning(level)
+            }
+            fn is_autostart_enabled(&self, t: &str) -> Result<bool> {
+                self.inner.is_autostart_enabled(t)
+            }
+            fn set_autostart(&self, t: &str, e: &Path, en: bool) -> Result<()> {
+                self.inner.set_autostart(t, e, en)
+            }
+        }
+
+        let failing_tw = Arc::new(FailingRegTweaks {
+            inner: MockTweaks::new(),
+        });
+        let svc2 = TweaksService::new(
+            failing_tw.clone(),
+            pw.clone(),
+            snap_path.clone(),
+            PathBuf::from(r"C:\ATunnerCode.exe"),
+        );
+        svc2.ensure_initial_snapshot().unwrap();
+        failing_tw.inner.write_tcp_autotuning(4).unwrap();
+        pw.write_intel_dpst(false).unwrap();
+
+        let log2 = svc2.restore_defaults().unwrap();
+        assert!(log2.iter().any(|l| l.contains("AllowTelemetry restore warning")));
+        assert!(log2.iter().any(|l| l.contains("AutoGameModeEnabled restore warning")));
+        // Phases 4 and 5 still executed despite phase 2 failures
+        assert_eq!(*failing_tw.inner.tcp_level.lock().unwrap(), Some(3));
         assert_eq!(*pw.dpst.lock().unwrap(), 0x9200);
 
         let _ = fs::remove_dir_all(&dir);

@@ -13,7 +13,7 @@ pub enum AppError {
     #[error("HTTP request error: {0}")]
     Http(#[from] reqwest::Error),
 
-    #[error("URL validation error: {0}")]
+    #[error("Security validation error: {0}")]
     Security(String),
 
     #[error("Validation error: {0}")]

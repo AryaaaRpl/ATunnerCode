@@ -10,12 +10,14 @@ use std::time::{Duration, Instant};
 use atunner_core::config::AppSettings;
 use atunner_core::memory::{CleanTrigger, MemoryArea, TaskProgress};
 use atunner_core::power::{CustomAcTuning, PowerProfile, PresetOverride};
+use atunner_core::security::OfficialUrl;
 use atunner_core::service::AppService;
 use atunner_core::telemetry::TelemetrySnapshot;
 use atunner_core::tweaks::TweaksSelection;
 use atunner_core::vendor::throttlestop::{write_throttlestop_ini, ThrottleStopParams};
 use atunner_core::vendor::VendorTuningRequest;
 use chrono::Local;
+use atunner_sys_win::LogRingBuffer;
 use iced::keyboard::{self, key::Named};
 use iced::widget::{button, column, container, operation, row, scrollable, space, stack, text};
 use iced::{event, window, Alignment, Color, Element, Length, Point, Size, Subscription, Task, Theme};
@@ -23,6 +25,7 @@ use tokio::sync::{mpsc, watch};
 use tracing::{error, info, warn};
 
 use crate::audio::AudioPlayer;
+use crate::modal_focus;
 use crate::pages;
 use crate::pages::common;
 use crate::state::{
@@ -54,11 +57,19 @@ pub struct App {
     progress_rx: mpsc::Receiver<TaskProgress>,
     last_power_sync: Instant,
     last_screen_time_ui: Instant,
+    /// Shared tracing ring buffer (backend + UI log lines) feeding the Log Drawer.
+    log_ring: Option<LogRingBuffer>,
+    ring_tail: Option<String>,
+    last_log_sync: Instant,
     state: UiState,
 }
 
 impl App {
-    pub fn new(service: Arc<AppService>, wake_flag: Arc<AtomicBool>) -> (Self, Task<Message>) {
+    pub fn new(
+        service: Arc<AppService>,
+        wake_flag: Arc<AtomicBool>,
+        log_ring: Option<LogRingBuffer>,
+    ) -> (Self, Task<Message>) {
         // Start single-owner background telemetry & 5s screen-time loop on Tokio runtime.
         let _bg = service.spawn_background_loops();
 
@@ -79,21 +90,22 @@ impl App {
         };
 
         let mut logs = VecDeque::with_capacity(MAX_LOG_LINES);
-        push_log(
-            &mut logs,
-            format!(
-                "ATunnerCode v{} aktif. Terdeteksi: {} {} | {} ({}C/{}T) | {} | RAM {:.1} GB {} MHz.",
-                atunner_core::APP_VERSION,
-                hardware.manufacturer,
-                hardware.model,
-                hardware.cpu_name,
-                hardware.physical_cores,
-                hardware.logical_processors,
-                hardware.gpu_summary,
-                hardware.total_ram_gb,
-                hardware.ram_speed_mhz
-            ),
+        let startup_banner = format!(
+            "ATunnerCode v{} aktif. Terdeteksi: {} {} | {} ({}C/{}T) | {} | RAM {:.1} GB {} MHz.",
+            atunner_core::APP_VERSION,
+            hardware.manufacturer,
+            hardware.model,
+            hardware.cpu_name,
+            hardware.physical_cores,
+            hardware.logical_processors,
+            hardware.gpu_summary,
+            hardware.total_ram_gb,
+            hardware.ram_speed_mhz
         );
+        info!("{startup_banner}");
+        if log_ring.is_none() {
+            push_log(&mut logs, startup_banner);
+        }
 
         let memory_form = MemoryForm::from_settings(&settings);
         let vendor_form = VendorForm::from_settings(&settings, &hardware);
@@ -131,6 +143,7 @@ impl App {
             vendor_status,
             memory_form,
             cpu_form: CpuForm::default(),
+            cpu_form_dirty: false,
             vendor_form,
             tweaks_form: TweaksForm::default(),
             battery_form,
@@ -144,7 +157,7 @@ impl App {
             log_expanded: false,
         };
 
-        let app = Self {
+        let mut app = Self {
             service: Arc::clone(&service),
             wake_flag,
             tray: TrayController::init(),
@@ -154,13 +167,17 @@ impl App {
             progress_rx,
             last_power_sync: Instant::now() - Duration::from_secs(10),
             last_screen_time_ui: Instant::now(),
+            log_ring,
+            ring_tail: None,
+            last_log_sync: Instant::now(),
             state,
         };
+        app.sync_logs_from_ring();
 
         // Non-blocking startup probes (live power, DPST, TaskScheduler COM autostart, battery threshold, health, updates)
         let mut startup_list = vec![
             open_main_task.map(Message::WindowOpened),
-            spawn_live_power(Arc::clone(&service), true),
+            spawn_live_power(Arc::clone(&service), app.state.telemetry.is_on_ac),
             spawn_dpst_read(Arc::clone(&service)),
             spawn_autostart_query(Arc::clone(&service)),
             spawn_battery_threshold_detect(Arc::clone(&service)),
@@ -170,6 +187,7 @@ impl App {
 
         // Non-blocking startup vendor auto-apply (Intel ThrottleStop or AMD RyzenAdj) if binary is available
         let should_auto_apply = app.state.vendor_status.available
+            && (app.state.hardware.is_amd() || app.state.hardware.is_intel())
             && if app.state.hardware.is_amd() {
                 app.state.settings.auto_apply_ryzenadj_on_startup
             } else {
@@ -193,7 +211,7 @@ impl App {
                         Err(e) => Err(e.to_string()),
                     }
                 },
-                move |r| Message::ProfileApplied(last_prof, r),
+                Message::StartupAutoApplied,
             ));
         }
 
@@ -281,6 +299,10 @@ impl App {
             }
 
             Message::KeyboardTab { shift } => {
+                if !matches!(self.state.modal, ModalState::None) {
+                    // Keep Tab/Shift+Tab inside the open modal; never reach widgets behind it.
+                    return modal_focus::step(!shift);
+                }
                 if shift {
                     operation::focus_previous()
                 } else {
@@ -304,10 +326,15 @@ impl App {
 
             Message::ToggleLogDrawer => {
                 self.state.log_expanded = !self.state.log_expanded;
+                self.sync_logs_from_ring();
                 Task::none()
             }
 
             Message::ClearLogs => {
+                if let Some(ring) = &self.log_ring {
+                    ring.clear();
+                }
+                self.ring_tail = None;
                 self.state.logs.clear();
                 Task::none()
             }
@@ -343,13 +370,16 @@ impl App {
             Message::LivePowerLoaded(res) => {
                 match res {
                     Ok(lp) => {
-                        self.state.cpu_form.boost_mode =
-                            crate::state::BoostModeOption::from_code(lp.boost_mode);
-                        self.state.cpu_form.epp_val = lp.epp_value.min(100);
-                        self.state.cpu_form.min_cpu_text = lp.min_cpu_pct.to_string();
-                        self.state.cpu_form.max_cpu_text = lp.max_cpu_pct.to_string();
-                        self.state.cpu_form.igpu_mode =
-                            crate::state::IgpuModeOption::from_code(lp.uhd_mode);
+                        // Never overwrite CPU & Layar edits the user has not applied yet.
+                        if !self.state.cpu_form_dirty {
+                            self.state.cpu_form.boost_mode =
+                                crate::state::BoostModeOption::from_code(lp.boost_mode);
+                            self.state.cpu_form.epp_val = lp.epp_value.min(100);
+                            self.state.cpu_form.min_cpu_text = lp.min_cpu_pct.to_string();
+                            self.state.cpu_form.max_cpu_text = lp.max_cpu_pct.to_string();
+                            self.state.cpu_form.igpu_mode =
+                                crate::state::IgpuModeOption::from_code(lp.uhd_mode);
+                        }
                         self.state.live_power = Some(lp);
                     }
                     Err(e) => {
@@ -377,8 +407,13 @@ impl App {
 
             Message::BatteryThresholdLoaded(res) => {
                 if let Ok(status) = res {
-                    self.state.battery_form.start_pct_text = status.start_percent.to_string();
-                    self.state.battery_form.stop_pct_text = status.stop_percent.to_string();
+                    // Only OEM hardware (ThinkPad etc.) owns these values; on other machines the
+                    // saved Battery Care alert settings stay authoritative.
+                    if status.hardware_supported {
+                        self.state.battery_form.enabled = status.threshold_enabled;
+                        self.state.battery_form.start_pct_text = status.start_percent.to_string();
+                        self.state.battery_form.stop_pct_text = status.stop_percent.to_string();
+                    }
                     self.state.battery_form.status = status;
                 }
                 Task::none()
@@ -414,14 +449,17 @@ impl App {
             }
 
             Message::UpdateChecked(res) => {
-                if let Ok(u) = res {
-                    if u.update_available {
-                        self.log(format!(
-                            "Update tersedia: v{} (saat ini v{}).",
-                            u.latest_version, u.current_version
-                        ));
+                match res {
+                    Ok(u) => {
+                        if u.update_available {
+                            self.log(format!(
+                                "Update tersedia: v{} (saat ini v{}).",
+                                u.latest_version, u.current_version
+                            ));
+                        }
+                        self.state.update_result = Some(u);
                     }
-                    self.state.update_result = Some(u);
+                    Err(e) => self.log(format!("Cek update gagal: {e}")),
                 }
                 Task::none()
             }
@@ -489,6 +527,7 @@ impl App {
                             self.log(m);
                         }
                         let is_ac = self.state.telemetry.is_on_ac;
+                        self.state.cpu_form_dirty = false;
                         Task::batch([
                             self.finish_progress(summary, theme::ACCENT_GREEN),
                             spawn_live_power(Arc::clone(&self.service), is_ac),
@@ -499,6 +538,36 @@ impl App {
                         self.finish_progress(format!("Gagal: {e}"), theme::ACCENT_RED)
                     }
                 }
+            }
+
+            // Startup auto-apply runs outside the busy/progress flow, so it must not clear
+            // `is_busy` owned by a user-started operation.
+            Message::StartupAutoApplied(res) => match res {
+                Ok((msgs, summary)) => {
+                    for m in msgs {
+                        self.log(m);
+                    }
+                    self.log(summary);
+                    self.sync_settings_from_service();
+                    spawn_live_power(Arc::clone(&self.service), self.state.telemetry.is_on_ac)
+                }
+                Err(e) => {
+                    self.log(format!("Auto-apply startup gagal: {e}"));
+                    Task::none()
+                }
+            },
+
+            Message::OpenUpdateUrl(url) => {
+                match self.service.open_allowlisted_url(&url) {
+                    Ok(()) => self.log(format!("Membuka halaman rilis: {url}")),
+                    Err(e) => {
+                        self.log(format!("URL rilis ditolak ({e}); membuka halaman rilis resmi."));
+                        if let Err(e2) = self.service.open_official_url(OfficialUrl::AtunnerReleases) {
+                            self.log(format!("Gagal membuka URL resmi: {e2}"));
+                        }
+                    }
+                }
+                Task::none()
             }
 
             Message::ToggleAutoSwitchBattery(enabled) => {
@@ -595,7 +664,8 @@ impl App {
                         win_epp: eff.win_epp.to_string(),
                     },
                 };
-                Task::none()
+                // Move focus into the editor and drop any focus left on inputs behind it.
+                modal_focus::step(true)
             }
 
             Message::PresetEditorChanged(field, val) => {
@@ -687,7 +757,6 @@ impl App {
                     MemoryField::NotifyAuto(v) => f.notify_auto = v,
                     MemoryField::NotifyManual(v) => f.notify_manual = v,
                     MemoryField::UseToast(v) => f.use_toast = v,
-                    MemoryField::UseTrayBalloon(v) => f.use_tray_balloon = v,
                     MemoryField::SelectRecommendedSafe => {
                         f.areas = MemoryArea::default_areas();
                         self.log("Memilih area pembersihan RAM yang aman & direkomendasikan.");
@@ -718,8 +787,14 @@ impl App {
                     self.log("Proses lain sedang berjalan, harap tunggu sebentar...");
                     return Task::none();
                 }
-                self.persist_memory_form();
-                let areas = self.state.memory_form.areas;
+                // Background auto-clean runs from the saved settings only; it must not persist
+                // (and thereby commit) unsaved edits in the Memory form.
+                let areas = if trigger == CleanTrigger::AutoThreshold {
+                    MemoryArea::from_bits_truncate(self.state.settings.selected_memory_areas)
+                } else {
+                    self.persist_memory_form();
+                    self.state.memory_form.areas
+                };
                 if areas.is_empty() {
                     self.log("Pilih minimal satu area memori di menu Pembersih RAM.");
                     return Task::none();
@@ -775,10 +850,10 @@ impl App {
                         )];
 
                         let is_auto = r.trigger == CleanTrigger::AutoThreshold;
-                        let should_notify = (is_auto && self.state.memory_form.notify_auto)
-                            || (!is_auto && self.state.memory_form.notify_manual);
+                        let should_notify = (is_auto && self.state.settings.notify_on_auto_clean)
+                            || (!is_auto && self.state.settings.notify_on_manual_clean);
 
-                        if should_notify && self.state.memory_form.use_toast {
+                        if should_notify && self.state.settings.use_modern_toast {
                             let title = if is_auto {
                                 "ATunnerCode • Auto-Clean Background"
                             } else {
@@ -806,6 +881,7 @@ impl App {
 
             // ==================== CPU & DISPLAY ====================
             Message::CpuChanged(field) => {
+                self.state.cpu_form_dirty = true;
                 let f = &mut self.state.cpu_form;
                 match field {
                     CpuField::BoostMode(m) => f.boost_mode = m,
@@ -848,24 +924,41 @@ impl App {
                 let svc = Arc::clone(&self.service);
                 Task::perform(
                     async move { svc.set_intel_dpst(enable).await.map_err(|e| e.to_string()) },
-                    |r| Message::SimpleActionFinished("Intel DPST".into(), r),
+                    move |r| Message::DpstToggled(enable, r),
                 )
             }
 
+            // DPST is a standalone toggle: it never owns `is_busy`, and a failure rolls the
+            // optimistic switch back to the previous state.
+            Message::DpstToggled(enable, res) => match res {
+                Ok(msg) => {
+                    self.log(msg.clone());
+                    Task::batch([
+                        self.report_idle(msg, true),
+                        spawn_dpst_read(Arc::clone(&self.service)),
+                    ])
+                }
+                Err(e) => {
+                    self.state.cpu_form.dpst_enabled = Some(!enable);
+                    self.log(format!("[Intel DPST] Gagal: {e}"));
+                    Task::batch([
+                        self.report_idle(format!("Gagal: {e}"), false),
+                        spawn_dpst_read(Arc::clone(&self.service)),
+                    ])
+                }
+            },
+
             Message::SimpleActionFinished(label, res) => {
                 self.state.is_busy = false;
-                self.sync_settings_from_service();
                 match res {
                     Ok(msg) => {
+                        self.sync_settings_from_service();
                         self.log(msg.clone());
                         let is_ac = self.state.telemetry.is_on_ac;
                         let mut tasks = vec![self.finish_progress(msg, theme::ACCENT_GREEN)];
                         if label == "CPU & iGPU" {
+                            self.state.cpu_form_dirty = false;
                             tasks.push(spawn_live_power(Arc::clone(&self.service), is_ac));
-                        } else if label == "Intel DPST" {
-                            tasks.push(spawn_dpst_read(Arc::clone(&self.service)));
-                        } else if label == "Battery Care" {
-                            tasks.push(spawn_battery_threshold_detect(Arc::clone(&self.service)));
                         }
                         Task::batch(tasks)
                     }
@@ -893,13 +986,16 @@ impl App {
                     VendorField::AutoApplyStartup(v) => {
                         f.auto_apply_startup = v;
                         let is_amd = self.state.hardware.is_amd();
-                        let _ = self.service.update_settings(|s| {
+                        match self.service.update_settings(|s| {
                             if is_amd {
                                 s.auto_apply_ryzenadj_on_startup = v;
                             } else {
                                 s.auto_apply_throttlestop_on_startup = v;
                             }
-                        });
+                        }) {
+                            Ok(saved) => self.state.settings = saved,
+                            Err(e) => self.log(format!("Gagal menyimpan auto-apply startup: {e}")),
+                        }
                     }
                     VendorField::LoadQuickPreset {
                         pl1,
@@ -1012,11 +1108,24 @@ impl App {
                         sync_mmio,
                         clamp_pl,
                     };
-                    let res = match exe_opt {
-                        Some(exe) => write_throttlestop_ini(&exe, params).map_err(|e| e.to_string()),
-                        None => Err("Pilih file ThrottleStop.exe terlebih dahulu.".into()),
+                    let Some(exe) = exe_opt else {
+                        self.log("Pilih file ThrottleStop.exe terlebih dahulu.");
+                        return self.finish_progress(
+                            "Gagal: pilih file ThrottleStop.exe terlebih dahulu.",
+                            theme::ACCENT_RED,
+                        );
                     };
-                    return self.update(Message::SimpleActionFinished("ThrottleStop INI".into(), res));
+                    self.begin_progress("Menyimpan ThrottleStop.ini...", theme::ACCENT_BLUE);
+                    return Task::perform(
+                        async move {
+                            tokio::task::spawn_blocking(move || {
+                                write_throttlestop_ini(&exe, params).map_err(|e| e.to_string())
+                            })
+                            .await
+                            .map_err(|e| e.to_string())?
+                        },
+                        move |r| Message::ThrottleStopIniSaved(params, r),
+                    );
                 }
 
                 let req = if is_amd {
@@ -1051,6 +1160,34 @@ impl App {
                     async move { svc.apply_vendor_tuning(req).await.map_err(|e| e.to_string()) },
                     |r| Message::SimpleActionFinished("Power & Boost".into(), r),
                 )
+            }
+
+            Message::ThrottleStopIniSaved(p, res) => {
+                self.state.is_busy = false;
+                match res {
+                    Ok(msg) => {
+                        match self.service.update_settings(|s| {
+                            s.last_pl1_watts = p.pl1_watts;
+                            s.last_pl2_watts = p.pl2_watts;
+                            s.last_sst_min = p.sst_min;
+                            s.last_sst_max = p.sst_max;
+                            s.last_ts_epp = p.epp_value;
+                            s.last_sync_mmio = p.sync_mmio;
+                            s.last_clamp_pl = p.clamp_pl;
+                        }) {
+                            Ok(saved) => self.state.settings = saved,
+                            Err(e) => {
+                                self.log(format!("Gagal menyimpan parameter ThrottleStop: {e}"));
+                            }
+                        }
+                        self.log(msg.clone());
+                        self.finish_progress(msg, theme::ACCENT_GREEN)
+                    }
+                    Err(e) => {
+                        self.log(format!("[ThrottleStop INI] Gagal: {e}"));
+                        self.finish_progress(format!("Gagal: {e}"), theme::ACCENT_RED)
+                    }
+                }
             }
 
             Message::StartCalibration => {
@@ -1181,8 +1318,38 @@ impl App {
                 let svc = Arc::clone(&self.service);
                 Task::perform(
                     async move { svc.set_autostart(enable).await.map_err(|e| e.to_string()) },
-                    |r| Message::SimpleActionFinished("Auto-Start".into(), r),
+                    move |r| Message::AutoStartToggled(enable, r),
                 )
+            }
+
+            // Auto-start is a standalone toggle: it never owns `is_busy`, and a failure rolls
+            // the optimistic switch back.
+            Message::AutoStartToggled(enable, res) => match res {
+                Ok(msg) => {
+                    self.log(msg.clone());
+                    self.report_idle(msg, true)
+                }
+                Err(e) => {
+                    self.state.tweaks_form.auto_start_windows = !enable;
+                    self.log(format!("[Auto-Start] Gagal: {e}"));
+                    self.report_idle(format!("Gagal: {e}"), false)
+                }
+            },
+
+            Message::ToggleMinimizeToTray(v) => {
+                match self.service.update_settings(|s| s.minimize_to_tray = v) {
+                    Ok(saved) => self.state.settings = saved,
+                    Err(e) => self.log(format!("Gagal menyimpan pengaturan tray: {e}")),
+                }
+                Task::none()
+            }
+
+            Message::ToggleCheckUpdates(v) => {
+                match self.service.update_settings(|s| s.check_updates_on_startup = v) {
+                    Ok(saved) => self.state.settings = saved,
+                    Err(e) => self.log(format!("Gagal menyimpan pengaturan update: {e}")),
+                }
+                Task::none()
             }
 
             // ==================== HEALTH & BATTERY ====================
@@ -1249,14 +1416,12 @@ impl App {
             }
 
             Message::ApplyBatteryThreshold => {
+                if self.state.is_busy {
+                    return Task::none();
+                }
                 let enable = self.state.battery_form.enabled;
                 let start = parse_u32(&self.state.battery_form.start_pct_text, 25).min(100) as u8;
                 let stop = parse_u32(&self.state.battery_form.stop_pct_text, 80).min(100) as u8;
-                let _ = self.service.update_settings(|s| {
-                    s.battery_care_alert_enabled = enable;
-                    s.battery_care_start_pct = start;
-                    s.battery_care_stop_pct = stop;
-                });
                 self.begin_progress("Menerapkan batas baterai...", theme::ACCENT_GREEN);
                 let svc = Arc::clone(&self.service);
                 Task::perform(
@@ -1265,8 +1430,45 @@ impl App {
                             .await
                             .map_err(|e| e.to_string())
                     },
-                    |r| Message::SimpleActionFinished("Battery Care".into(), r),
+                    move |r| Message::BatteryThresholdApplied(enable, start, stop, r),
                 )
+            }
+
+            // Settings are persisted only after the hardware call succeeds; on failure the form
+            // is restored from the last saved values.
+            Message::BatteryThresholdApplied(enable, start, stop, res) => {
+                self.state.is_busy = false;
+                match res {
+                    Ok(msg) => {
+                        match self.service.update_settings(|s| {
+                            s.battery_care_alert_enabled = enable;
+                            s.battery_care_start_pct = start;
+                            s.battery_care_stop_pct = stop;
+                        }) {
+                            Ok(saved) => self.state.settings = saved,
+                            Err(e) => self.log(format!("Gagal menyimpan Battery Care: {e}")),
+                        }
+                        self.log(msg.clone());
+                        self.finish_progress(msg, theme::ACCENT_GREEN)
+                    }
+                    Err(e) => {
+                        if self.state.battery_form.status.hardware_supported {
+                            let s = &self.state.settings;
+                            self.state.battery_form.enabled = s.battery_care_alert_enabled;
+                            self.state.battery_form.start_pct_text = s.battery_care_start_pct.to_string();
+                            self.state.battery_form.stop_pct_text = s.battery_care_stop_pct.to_string();
+                        } else if let Ok(saved) = self.service.update_settings(|s| {
+                            s.battery_care_alert_enabled = enable;
+                            s.battery_care_start_pct = start;
+                            s.battery_care_stop_pct = stop;
+                        }) {
+                            // No OEM hardware: the thresholds act as alert-only settings.
+                            self.state.settings = saved;
+                        }
+                        self.log(format!("[Battery Care] Gagal: {e}"));
+                        self.finish_progress(format!("Gagal: {e}"), theme::ACCENT_RED)
+                    }
+                }
             }
 
             // ==================== ACTIVITY & GEMINI AI ====================
@@ -1728,6 +1930,11 @@ impl App {
             self.refresh_screen_time_state();
         }
 
+        // 6. Mirror the shared tracing ring into the Log Drawer (1s cadence)
+        if self.last_log_sync.elapsed() >= Duration::from_secs(1) {
+            self.sync_logs_from_ring();
+        }
+
         if tasks.is_empty() {
             Task::none()
         } else {
@@ -1798,10 +2005,23 @@ impl App {
                 }
             }
         }
-        self.state.prev_is_on_ac = Some(snap.is_on_ac);
+        // A pending AC/DC switch is retried on the next tick while another task owns `is_busy`.
+        let ac_switch_pending = self
+            .state
+            .prev_is_on_ac
+            .is_some_and(|prev| prev != snap.is_on_ac)
+            && self.state.settings.auto_switch_on_battery
+            && self.state.is_busy;
+        if !ac_switch_pending {
+            self.state.prev_is_on_ac = Some(snap.is_on_ac);
+        }
 
-        // Smart Battery Care Alert (max 1x per 10 minutes)
+        // Smart Battery Care Alert (max 1x per 10 minutes). Desktops without a battery and
+        // machines whose hardware threshold is active never get these alerts.
+        let hw_threshold_active = self.state.battery_form.status.hardware_supported
+            && self.state.battery_form.status.threshold_enabled;
         if self.state.settings.battery_care_alert_enabled
+            && snap.has_battery
             && snap.battery_percent > 0
             && snap.battery_percent <= 100
         {
@@ -1810,7 +2030,9 @@ impl App {
                 .last_battery_alert_instant
                 .is_none_or(|t| t.elapsed() >= Duration::from_secs(600));
             if due && self.state.memory_form.use_toast {
-                if snap.is_on_ac && snap.battery_percent >= self.state.settings.battery_care_stop_pct
+                if snap.is_on_ac
+                    && !hw_threshold_active
+                    && snap.battery_percent >= self.state.settings.battery_care_stop_pct
                 {
                     self.state.last_battery_alert_instant = Some(Instant::now());
                     tasks.push(self.show_toast(
@@ -1837,7 +2059,7 @@ impl App {
         }
 
         // Background RAM Auto-Clean threshold check
-        if self.state.memory_form.auto_clean_enabled && !self.state.is_busy {
+        if self.state.settings.auto_clean_enabled && !self.state.is_busy {
             let thr = self.state.settings.auto_clean_threshold_percent;
             let interval = Duration::from_secs(
                 u64::from(self.state.settings.auto_clean_interval_minutes.max(1)) * 60,
@@ -1943,6 +2165,27 @@ impl App {
         };
     }
 
+    /// Shows a result banner for a standalone action that does not own `is_busy`.
+    fn report_idle(&mut self, msg: impl Into<String>, ok: bool) -> Task<Message> {
+        let accent = if ok { theme::ACCENT_GREEN } else { theme::ACCENT_RED };
+        self.finish_progress(msg, accent)
+    }
+
+    /// Copies new lines from the shared tracing ring into the Log Drawer (UI + backend lines).
+    fn sync_logs_from_ring(&mut self) {
+        self.last_log_sync = Instant::now();
+        let Some(ring) = &self.log_ring else {
+            return;
+        };
+        let snapshot = ring.snapshot();
+        let last = snapshot.last().cloned();
+        if last == self.ring_tail && self.state.logs.len() == snapshot.len() {
+            return;
+        }
+        self.ring_tail = last;
+        self.state.logs = snapshot.into_iter().collect();
+    }
+
     fn finish_progress(&mut self, msg: impl Into<String>, accent: Color) -> Task<Message> {
         self.state.progress = ProgressBanner {
             visible: true,
@@ -2033,7 +2276,10 @@ impl App {
     fn log(&mut self, msg: impl Into<String>) {
         let text = msg.into();
         info!("{text}");
-        push_log(&mut self.state.logs, text);
+        // With a shared ring the tracing layer already captures this line.
+        if self.log_ring.is_none() {
+            push_log(&mut self.state.logs, text);
+        }
     }
 }
 
