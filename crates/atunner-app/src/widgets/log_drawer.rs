@@ -15,30 +15,43 @@ pub fn view<'a, Message: Clone + 'a>(
     on_toggle: Message,
     on_clear: Message,
 ) -> Element<'a, Message> {
-    let latest = logs
+    let latest_raw = logs
         .back()
         .map(String::as_str)
         .unwrap_or("Siap — memantau sistem di background.");
+    let latest_single: String = latest_raw
+        .lines()
+        .next()
+        .unwrap_or(latest_raw)
+        .trim()
+        .chars()
+        .take(110)
+        .collect();
+    let latest = if latest_raw.contains('\n') || latest_raw.chars().count() > 110 {
+        format!("{latest_single}…")
+    } else {
+        latest_single
+    };
 
     let header = row![
         text(latest)
-            .size(11.5)
-            .color(theme::TEXT_SECONDARY)
+            .size(11.0)
+            .color(theme::TEXT_MUTED)
             .width(Length::Fill),
         button(
-            text(if expanded { "Sembunyikan Log" } else { "Tampilkan Log" })
-                .size(11.5)
-                .color(theme::ACCENT_BLUE),
+            text(if expanded { "Tutup Log" } else { "Log" })
+                .size(11.0)
+                .color(theme::ACCENT_PHANTOM),
         )
-        .padding([2, 8])
-        .style(theme::ghost_button)
+        .padding([4, 10])
+        .style(theme::phantom_ghost_link)
         .on_press(on_toggle),
-        button(text("Bersihkan").size(11.5).color(theme::TEXT_MUTED))
-            .padding([2, 8])
-            .style(theme::ghost_button)
+        button(text("Bersihkan").size(11.0).color(theme::TEXT_MUTED))
+            .padding([4, 10])
+            .style(theme::phantom_ghost_link)
             .on_press(on_clear),
     ]
-    .spacing(8)
+    .spacing(6)
     .align_y(Alignment::Center);
 
     let mut root = column![header].spacing(6);
@@ -77,7 +90,7 @@ pub fn view<'a, Message: Clone + 'a>(
 
     container(root)
         .width(Length::Fill)
-        .padding([6, 20])
+        .padding([8, 32])
         .style(theme::topbar_style)
         .into()
 }

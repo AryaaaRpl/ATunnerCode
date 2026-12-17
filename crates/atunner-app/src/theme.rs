@@ -5,37 +5,50 @@ use iced::theme::Palette;
 use iced::widget::{
     button, container, pick_list, scrollable, slider, text_input, toggler,
 };
-use iced::{Background, Border, Color, Shadow, Theme, Vector};
+use iced::{Background, Border, Color, Shadow, Theme};
 
-// Clean Slate Modern Dark Palette (§7.3)
-pub const BG_CANVAS: Color = Color::from_rgb(0x11 as f32 / 255.0, 0x15 as f32 / 255.0, 0x1C as f32 / 255.0);
-pub const BG_SIDEBAR: Color = Color::from_rgb(0x15 as f32 / 255.0, 0x1B as f32 / 255.0, 0x24 as f32 / 255.0);
-pub const BG_CARD: Color = Color::from_rgb(0x19 as f32 / 255.0, 0x20 as f32 / 255.0, 0x2B as f32 / 255.0);
-pub const BG_CARD_ELEVATED: Color = Color::from_rgb(0x22 as f32 / 255.0, 0x2B as f32 / 255.0, 0x3A as f32 / 255.0);
-pub const BG_INPUT: Color = Color::from_rgb(0x10 as f32 / 255.0, 0x14 as f32 / 255.0, 0x1B as f32 / 255.0);
-pub const BG_CHART: Color = Color::from_rgb(0x07 as f32 / 255.0, 0x0B as f32 / 255.0, 0x10 as f32 / 255.0);
-pub const BG_TOAST: Color = Color::from_rgb(0x17 as f32 / 255.0, 0x1B as f32 / 255.0, 0x22 as f32 / 255.0);
+// Phantom Obsidian Pitch-Black 3-Color Palette (#000000 + #FFFFFF + #AB9FF2)
+pub const BG_CANVAS: Color = Color::from_rgb(0.0, 0.0, 0.0); // Pure #000000
+pub const BG_SIDEBAR: Color = Color::from_rgb(0x08 as f32 / 255.0, 0x08 as f32 / 255.0, 0x0A as f32 / 255.0);
+pub const BG_CARD: Color = Color::from_rgb(0x13 as f32 / 255.0, 0x13 as f32 / 255.0, 0x16 as f32 / 255.0);
+pub const BG_CARD_ACTIVE: Color = Color::from_rgb(0x17 as f32 / 255.0, 0x15 as f32 / 255.0, 0x22 as f32 / 255.0);
+pub const BG_CARD_ELEVATED: Color = Color::from_rgb(0x1E as f32 / 255.0, 0x1E as f32 / 255.0, 0x24 as f32 / 255.0);
+pub const BG_INPUT: Color = Color::from_rgb(0x0B as f32 / 255.0, 0x0B as f32 / 255.0, 0x0E as f32 / 255.0);
+#[allow(dead_code)]
+pub const BG_CHART: Color = Color::from_rgb(0x09 as f32 / 255.0, 0x09 as f32 / 255.0, 0x0C as f32 / 255.0);
+pub const BG_TOAST: Color = Color::from_rgb(0x14 as f32 / 255.0, 0x14 as f32 / 255.0, 0x18 as f32 / 255.0);
 
-pub const BORDER_SUBTLE: Color = Color::from_rgb(0x27 as f32 / 255.0, 0x31 as f32 / 255.0, 0x42 as f32 / 255.0);
-pub const BORDER_HOVER: Color = Color::from_rgb(0x3B as f32 / 255.0, 0x49 as f32 / 255.0, 0x61 as f32 / 255.0);
-pub const BORDER_CHART: Color = Color::from_rgb(0x24 as f32 / 255.0, 0x38 as f32 / 255.0, 0x4A as f32 / 255.0);
+pub const BORDER_SUBTLE: Color = Color::from_rgb(0x22 as f32 / 255.0, 0x22 as f32 / 255.0, 0x28 as f32 / 255.0);
+pub const BORDER_HOVER: Color = Color::from_rgb(0x34 as f32 / 255.0, 0x34 as f32 / 255.0, 0x3E as f32 / 255.0);
+#[allow(dead_code)]
+pub const BORDER_CHART: Color = Color::from_rgb(0x1E as f32 / 255.0, 0x1E as f32 / 255.0, 0x25 as f32 / 255.0);
 
-pub const TEXT_PRIMARY: Color = Color::from_rgb(0xF8 as f32 / 255.0, 0xFA as f32 / 255.0, 0xFC as f32 / 255.0);
-pub const TEXT_SECONDARY: Color = Color::from_rgb(0x94 as f32 / 255.0, 0xA3 as f32 / 255.0, 0xB8 as f32 / 255.0);
-pub const TEXT_MUTED: Color = Color::from_rgb(0x64 as f32 / 255.0, 0x74 as f32 / 255.0, 0x8B as f32 / 255.0);
+pub const TEXT_PRIMARY: Color = Color::from_rgb(1.0, 1.0, 1.0); // Pure #FFFFFF
+pub const TEXT_SECONDARY: Color = Color::from_rgb(0x9B as f32 / 255.0, 0x9B as f32 / 255.0, 0xA6 as f32 / 255.0);
+pub const TEXT_MUTED: Color = Color::from_rgb(0x63 as f32 / 255.0, 0x63 as f32 / 255.0, 0x6E as f32 / 255.0);
+pub const TEXT_ON_ACCENT: Color = Color::from_rgb(0x09 as f32 / 255.0, 0x09 as f32 / 255.0, 0x0B as f32 / 255.0);
 
-pub const ACCENT_VOLT: Color = Color::from_rgb(0x3B as f32 / 255.0, 0x82 as f32 / 255.0, 0xF6 as f32 / 255.0);
-pub const ACCENT_BLUE: Color = Color::from_rgb(0x38 as f32 / 255.0, 0xBD as f32 / 255.0, 0xF8 as f32 / 255.0);
+// Single Signature Accent: Phantom Lavender-Violet (#AB9FF2)
+pub const ACCENT_PHANTOM: Color = Color::from_rgb(0xAB as f32 / 255.0, 0x9F as f32 / 255.0, 0xF2 as f32 / 255.0);
+pub const ACCENT_PHANTOM_SOFT: Color = Color::from_rgb(0x1D as f32 / 255.0, 0x1A as f32 / 255.0, 0x2E as f32 / 255.0);
+pub const ACCENT_PHANTOM_BORDER: Color = Color::from_rgb(0x3B as f32 / 255.0, 0x35 as f32 / 255.0, 0x5C as f32 / 255.0);
+
+pub const ACCENT_VOLT: Color = ACCENT_PHANTOM;
+pub const ACCENT_BLUE: Color = ACCENT_PHANTOM;
 pub const ACCENT_GREEN: Color = Color::from_rgb(0x10 as f32 / 255.0, 0xB9 as f32 / 255.0, 0x81 as f32 / 255.0);
 pub const ACCENT_AMBER: Color = Color::from_rgb(0xF5 as f32 / 255.0, 0x9E as f32 / 255.0, 0x0B as f32 / 255.0);
 pub const ACCENT_RED: Color = Color::from_rgb(0xF4 as f32 / 255.0, 0x3F as f32 / 255.0, 0x5E as f32 / 255.0);
 
-pub const LIVE_PILL_BG: Color = Color::from_rgb(0x0F as f32 / 255.0, 0x24 as f32 / 255.0, 0x1B as f32 / 255.0);
-pub const LIVE_PILL_BORDER: Color = Color::from_rgb(0x1D as f32 / 255.0, 0x4D as f32 / 255.0, 0x37 as f32 / 255.0);
+#[allow(dead_code)]
+pub const LIVE_PILL_BG: Color = ACCENT_PHANTOM_SOFT;
+#[allow(dead_code)]
+pub const LIVE_PILL_BORDER: Color = ACCENT_PHANTOM_BORDER;
 
-pub const UPDATE_BANNER_BG: Color = Color::from_rgb(0x10 as f32 / 255.0, 0x22 as f32 / 255.0, 0x2E as f32 / 255.0);
-pub const PROGRESS_BG: Color = Color::from_rgb(0x15 as f32 / 255.0, 0x20 as f32 / 255.0, 0x2E as f32 / 255.0);
-pub const PROGRESS_BORDER: Color = Color::from_rgb(0x23 as f32 / 255.0, 0x3E as f32 / 255.0, 0x61 as f32 / 255.0);
+#[allow(dead_code)]
+pub const UPDATE_BANNER_BG: Color = ACCENT_PHANTOM_SOFT;
+pub const PROGRESS_BG: Color = Color::from_rgb(0x1C as f32 / 255.0, 0x1C as f32 / 255.0, 0x22 as f32 / 255.0);
+#[allow(dead_code)]
+pub const PROGRESS_BORDER: Color = ACCENT_PHANTOM_BORDER;
 
 pub fn app_theme() -> Theme {
     Theme::custom(
@@ -59,12 +72,31 @@ pub fn canvas_style(_theme: &Theme) -> container::Style {
     }
 }
 
+pub fn phantom_ghost_link(_theme: &Theme, status: button::Status) -> button::Style {
+    let (bg, text_color) = match status {
+        button::Status::Active => (Color::TRANSPARENT, TEXT_MUTED),
+        button::Status::Hovered => (BG_CARD_ELEVATED, TEXT_PRIMARY),
+        button::Status::Pressed => (BG_CARD_ELEVATED, ACCENT_PHANTOM),
+        button::Status::Disabled => (Color::TRANSPARENT, TEXT_MUTED),
+    };
+    button::Style {
+        background: Some(Background::Color(bg)),
+        text_color,
+        border: Border {
+            color: Color::TRANSPARENT,
+            width: 0.0,
+            radius: Radius::from(999.0),
+        },
+        ..Default::default()
+    }
+}
+
 pub fn sidebar_style(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(BG_SIDEBAR)),
         text_color: Some(TEXT_PRIMARY),
         border: Border {
-            color: BORDER_SUBTLE,
+            color: Color::from_rgba(1.0, 1.0, 1.0, 0.04),
             width: 1.0,
             radius: Radius::from(0.0),
         },
@@ -74,11 +106,11 @@ pub fn sidebar_style(_theme: &Theme) -> container::Style {
 
 pub fn topbar_style(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(BG_SIDEBAR)),
+        background: Some(Background::Color(BG_CANVAS)),
         text_color: Some(TEXT_PRIMARY),
         border: Border {
-            color: BORDER_SUBTLE,
-            width: 1.0,
+            color: Color::from_rgba(1.0, 1.0, 1.0, 0.05),
+            width: 0.0,
             radius: Radius::from(0.0),
         },
         ..Default::default()
@@ -92,20 +124,150 @@ pub fn card_style(_theme: &Theme) -> container::Style {
         border: Border {
             color: BORDER_SUBTLE,
             width: 1.0,
-            radius: Radius::from(10.0),
+            radius: Radius::from(20.0),
         },
         ..Default::default()
     }
 }
 
+pub fn phantom_surface_style(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(BG_CARD)),
+        text_color: Some(TEXT_PRIMARY),
+        border: Border {
+            color: Color::from_rgba(1.0, 1.0, 1.0, 0.03),
+            width: 1.0,
+            radius: Radius::from(26.0),
+        },
+        ..Default::default()
+    }
+}
+
+#[allow(dead_code)]
+pub fn phantom_card_style(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(BG_CARD)),
+        text_color: Some(TEXT_PRIMARY),
+        border: Border {
+            color: Color::from_rgba(1.0, 1.0, 1.0, 0.04),
+            width: 1.0,
+            radius: Radius::from(24.0),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn phantom_card_active_style(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(BG_CARD_ACTIVE)),
+        text_color: Some(TEXT_PRIMARY),
+        border: Border {
+            color: ACCENT_PHANTOM,
+            width: 1.5,
+            radius: Radius::from(24.0),
+        },
+        ..Default::default()
+    }
+}
+
+#[allow(dead_code)]
+pub fn phantom_icon_circle(active: bool) -> impl Fn(&Theme) -> container::Style {
+    move |_theme| container::Style {
+        background: Some(Background::Color(if active {
+            ACCENT_PHANTOM_SOFT
+        } else {
+            BG_CARD_ELEVATED
+        })),
+        border: Border {
+            color: if active {
+                ACCENT_PHANTOM_BORDER
+            } else {
+                Color::from_rgba(1.0, 1.0, 1.0, 0.05)
+            },
+            width: 1.0,
+            radius: Radius::from(999.0),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn vertical_divider_style(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.06))),
+        ..Default::default()
+    }
+}
+
+#[allow(dead_code)]
+pub fn phantom_well_style(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(BG_INPUT)),
+        text_color: Some(TEXT_PRIMARY),
+        border: Border {
+            color: BORDER_CHART,
+            width: 1.0,
+            radius: Radius::from(16.0),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn phantom_pill_style(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(BG_CARD_ELEVATED)),
+        text_color: Some(TEXT_SECONDARY),
+        border: Border {
+            color: BORDER_SUBTLE,
+            width: 1.0,
+            radius: Radius::from(999.0),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn phantom_accent_pill_style(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(ACCENT_PHANTOM_SOFT)),
+        text_color: Some(ACCENT_PHANTOM),
+        border: Border {
+            color: ACCENT_PHANTOM_BORDER,
+            width: 1.0,
+            radius: Radius::from(999.0),
+        },
+        ..Default::default()
+    }
+}
+
+#[allow(dead_code)]
+pub fn phantom_icon_bubble(active: bool) -> impl Fn(&Theme) -> container::Style {
+    move |_theme| container::Style {
+        background: Some(Background::Color(if active {
+            ACCENT_PHANTOM_SOFT
+        } else {
+            BG_CARD_ELEVATED
+        })),
+        border: Border {
+            color: if active {
+                ACCENT_PHANTOM_BORDER
+            } else {
+                BORDER_SUBTLE
+            },
+            width: 1.0,
+            radius: Radius::from(14.0),
+        },
+        ..Default::default()
+    }
+}
+
+#[allow(dead_code)]
 pub fn card_highlighted_style(accent: Color) -> impl Fn(&Theme) -> container::Style {
     move |_theme| container::Style {
-        background: Some(Background::Color(BG_CARD)),
+        background: Some(Background::Color(BG_CARD_ACTIVE)),
         text_color: Some(TEXT_PRIMARY),
         border: Border {
             color: accent,
             width: 1.6,
-            radius: Radius::from(10.0),
+            radius: Radius::from(20.0),
         },
         ..Default::default()
     }
@@ -116,14 +278,9 @@ pub fn card_elevated_style(_theme: &Theme) -> container::Style {
         background: Some(Background::Color(BG_CARD_ELEVATED)),
         text_color: Some(TEXT_PRIMARY),
         border: Border {
-            color: BORDER_HOVER,
+            color: BORDER_SUBTLE,
             width: 1.0,
-            radius: Radius::from(10.0),
-        },
-        shadow: Shadow {
-            color: Color::from_rgba(0.0, 0.0, 0.0, 0.45),
-            offset: Vector::new(0.0, 8.0),
-            blur_radius: 24.0,
+            radius: Radius::from(18.0),
         },
         ..Default::default()
     }
@@ -142,6 +299,7 @@ pub fn inset_box_style(_theme: &Theme) -> container::Style {
     }
 }
 
+#[allow(dead_code)]
 pub fn chip_style(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(BG_CARD)),
@@ -149,25 +307,27 @@ pub fn chip_style(_theme: &Theme) -> container::Style {
         border: Border {
             color: BORDER_SUBTLE,
             width: 1.0,
-            radius: Radius::from(6.0),
+            radius: Radius::from(999.0),
         },
         ..Default::default()
     }
 }
 
+#[allow(dead_code)]
 pub fn live_pill_style(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(LIVE_PILL_BG)),
-        text_color: Some(ACCENT_GREEN),
+        text_color: Some(ACCENT_PHANTOM),
         border: Border {
             color: LIVE_PILL_BORDER,
             width: 1.0,
-            radius: Radius::from(12.0),
+            radius: Radius::from(999.0),
         },
         ..Default::default()
     }
 }
 
+#[allow(dead_code)]
 pub fn notice_style(bg: Color, border: Color) -> impl Fn(&Theme) -> container::Style {
     move |_theme| container::Style {
         background: Some(Background::Color(bg)),
@@ -193,9 +353,9 @@ pub fn divider_style(_theme: &Theme) -> container::Style {
 
 pub fn track_style(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(BG_INPUT)),
+        background: Some(Background::Color(PROGRESS_BG)),
         border: Border {
-            radius: Radius::from(3.0),
+            radius: Radius::from(999.0),
             ..Default::default()
         },
         ..Default::default()
@@ -206,7 +366,7 @@ pub fn fill_bar_style(color: Color) -> impl Fn(&Theme) -> container::Style {
     move |_theme| container::Style {
         background: Some(Background::Color(color)),
         border: Border {
-            radius: Radius::from(3.0),
+            radius: Radius::from(999.0),
             ..Default::default()
         },
         ..Default::default()
@@ -227,12 +387,77 @@ pub fn toast_card_style(_theme: &Theme) -> container::Style {
         border: Border {
             color: BORDER_HOVER,
             width: 1.0,
-            radius: Radius::from(10.0),
+            radius: Radius::from(18.0),
         },
-        shadow: Shadow {
-            color: Color::from_rgba(0.0, 0.0, 0.0, 0.5),
-            offset: Vector::new(0.0, 4.0),
-            blur_radius: 14.0,
+        ..Default::default()
+    }
+}
+
+pub fn phantom_primary_button(_theme: &Theme, status: button::Status) -> button::Style {
+    let (bg, text_color) = match status {
+        button::Status::Active => (ACCENT_PHANTOM, TEXT_ON_ACCENT),
+        button::Status::Hovered => (lighten(ACCENT_PHANTOM, 0.06), TEXT_ON_ACCENT),
+        button::Status::Pressed => (darken(ACCENT_PHANTOM, 0.09), TEXT_ON_ACCENT),
+        button::Status::Disabled => (Color { a: 0.35, ..ACCENT_PHANTOM }, TEXT_MUTED),
+    };
+    button::Style {
+        background: Some(Background::Color(bg)),
+        text_color,
+        border: Border {
+            color: Color::TRANSPARENT,
+            width: 0.0,
+            radius: Radius::from(16.0),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn phantom_pill_primary_button(_theme: &Theme, status: button::Status) -> button::Style {
+    let mut style = phantom_primary_button(_theme, status);
+    style.border.radius = Radius::from(999.0);
+    style
+}
+
+pub fn phantom_secondary_button(_theme: &Theme, status: button::Status) -> button::Style {
+    let (bg, border, text_color) = match status {
+        button::Status::Active => (BG_CARD_ELEVATED, BORDER_SUBTLE, TEXT_PRIMARY),
+        button::Status::Hovered => (lighten(BG_CARD_ELEVATED, 0.06), BORDER_HOVER, TEXT_PRIMARY),
+        button::Status::Pressed => (darken(BG_CARD_ELEVATED, 0.05), ACCENT_PHANTOM, TEXT_PRIMARY),
+        button::Status::Disabled => (BG_INPUT, BORDER_SUBTLE, TEXT_MUTED),
+    };
+    button::Style {
+        background: Some(Background::Color(bg)),
+        text_color,
+        border: Border {
+            color: border,
+            width: 1.0,
+            radius: Radius::from(16.0),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn phantom_pill_secondary_button(_theme: &Theme, status: button::Status) -> button::Style {
+    let mut style = phantom_secondary_button(_theme, status);
+    style.border.radius = Radius::from(999.0);
+    style
+}
+
+#[allow(dead_code)]
+pub fn phantom_accent_outline_pill(_theme: &Theme, status: button::Status) -> button::Style {
+    let (bg, border, text_color) = match status {
+        button::Status::Active => (ACCENT_PHANTOM_SOFT, ACCENT_PHANTOM_BORDER, ACCENT_PHANTOM),
+        button::Status::Hovered => (lighten(ACCENT_PHANTOM_SOFT, 0.06), ACCENT_PHANTOM, TEXT_PRIMARY),
+        button::Status::Pressed => (darken(ACCENT_PHANTOM_SOFT, 0.04), ACCENT_PHANTOM, TEXT_PRIMARY),
+        button::Status::Disabled => (BG_CARD, BORDER_SUBTLE, TEXT_MUTED),
+    };
+    button::Style {
+        background: Some(Background::Color(bg)),
+        text_color,
+        border: Border {
+            color: border,
+            width: 1.0,
+            radius: Radius::from(999.0),
         },
         ..Default::default()
     }
@@ -240,13 +465,19 @@ pub fn toast_card_style(_theme: &Theme) -> container::Style {
 
 pub fn accent_button(bg: Color, border: Color) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
+        let is_light_accent = (0.299 * bg.r + 0.587 * bg.g + 0.114 * bg.b) > 0.62;
+        let fg = if is_light_accent {
+            TEXT_ON_ACCENT
+        } else {
+            TEXT_PRIMARY
+        };
         let (eff_bg, eff_border, text_color) = match status {
-            button::Status::Active => (bg, border, TEXT_PRIMARY),
-            button::Status::Hovered => (lighten(bg, 0.07), BORDER_HOVER, TEXT_PRIMARY),
-            button::Status::Pressed => (darken(bg, 0.12), ACCENT_VOLT, TEXT_PRIMARY),
+            button::Status::Active => (bg, border, fg),
+            button::Status::Hovered => (lighten(bg, 0.06), BORDER_HOVER, fg),
+            button::Status::Pressed => (darken(bg, 0.10), ACCENT_PHANTOM, fg),
             button::Status::Disabled => (
-                Color { a: 0.45, ..bg },
-                Color { a: 0.45, ..border },
+                Color { a: 0.40, ..bg },
+                Color { a: 0.40, ..border },
                 TEXT_MUTED,
             ),
         };
@@ -256,7 +487,7 @@ pub fn accent_button(bg: Color, border: Color) -> impl Fn(&Theme, button::Status
             border: Border {
                 color: eff_border,
                 width: 1.0,
-                radius: Radius::from(7.0),
+                radius: Radius::from(14.0),
             },
             ..Default::default()
         }
@@ -267,6 +498,7 @@ pub fn secondary_button(_theme: &Theme, status: button::Status) -> button::Style
     accent_button(BG_CARD_ELEVATED, BORDER_HOVER)(_theme, status)
 }
 
+#[allow(dead_code)]
 pub fn outline_button(accent: Color) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
         let (bg, border, text_color) = match status {
@@ -310,12 +542,12 @@ pub fn ghost_button(_theme: &Theme, status: button::Status) -> button::Style {
 pub fn nav_item_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
         let (bg, border, text_color) = if active {
-            (BG_CARD_ELEVATED, ACCENT_VOLT, TEXT_PRIMARY)
+            (ACCENT_PHANTOM_SOFT, ACCENT_PHANTOM_BORDER, TEXT_PRIMARY)
         } else {
             match status {
                 button::Status::Active => (Color::TRANSPARENT, Color::TRANSPARENT, TEXT_SECONDARY),
                 button::Status::Hovered => (BG_CARD, BORDER_SUBTLE, TEXT_PRIMARY),
-                button::Status::Pressed => (BG_CARD_ELEVATED, ACCENT_VOLT, TEXT_PRIMARY),
+                button::Status::Pressed => (BG_CARD_ELEVATED, ACCENT_PHANTOM_BORDER, TEXT_PRIMARY),
                 button::Status::Disabled => (Color::TRANSPARENT, Color::TRANSPARENT, TEXT_MUTED),
             }
         };
@@ -325,7 +557,7 @@ pub fn nav_item_button(active: bool) -> impl Fn(&Theme, button::Status) -> butto
             border: Border {
                 color: border,
                 width: 1.0,
-                radius: Radius::from(8.0),
+                radius: Radius::from(14.0),
             },
             ..Default::default()
         }
@@ -336,7 +568,7 @@ pub fn dark_text_input(_theme: &Theme, status: text_input::Status) -> text_input
     let border_color = match status {
         text_input::Status::Active => BORDER_SUBTLE,
         text_input::Status::Hovered => BORDER_HOVER,
-        text_input::Status::Focused { .. } => ACCENT_VOLT,
+        text_input::Status::Focused { .. } => ACCENT_PHANTOM,
         text_input::Status::Disabled => Color { a: 0.4, ..BORDER_SUBTLE },
     };
     text_input::Style {
@@ -344,12 +576,12 @@ pub fn dark_text_input(_theme: &Theme, status: text_input::Status) -> text_input
         border: Border {
             color: border_color,
             width: 1.0,
-            radius: Radius::from(7.0),
+            radius: Radius::from(14.0),
         },
         icon: TEXT_SECONDARY,
         placeholder: TEXT_MUTED,
         value: TEXT_PRIMARY,
-        selection: Color { a: 0.35, ..ACCENT_VOLT },
+        selection: Color { a: 0.35, ..ACCENT_PHANTOM },
     }
 }
 
@@ -383,7 +615,7 @@ pub fn dark_toggler(_theme: &Theme, status: toggler::Status) -> toggler::Style {
         background: Background::Color(background),
         background_border_width: 1.0,
         background_border_color: border_color,
-        foreground: Background::Color(if is_toggled { TEXT_PRIMARY } else { TEXT_SECONDARY }),
+        foreground: Background::Color(if is_toggled { TEXT_ON_ACCENT } else { TEXT_SECONDARY }),
         foreground_border_width: 0.0,
         foreground_border_color: Color::TRANSPARENT,
         text_color: Some(TEXT_PRIMARY),
@@ -394,23 +626,23 @@ pub fn dark_toggler(_theme: &Theme, status: toggler::Status) -> toggler::Style {
 
 pub fn dark_slider(_theme: &Theme, status: slider::Status) -> slider::Style {
     let handle_bg = match status {
-        slider::Status::Hovered | slider::Status::Dragged => ACCENT_BLUE,
+        slider::Status::Hovered | slider::Status::Dragged => ACCENT_PHANTOM,
         slider::Status::Active => TEXT_PRIMARY,
     };
     slider::Style {
         rail: slider::Rail {
-            backgrounds: (Background::Color(ACCENT_VOLT), Background::Color(BG_CARD_ELEVATED)),
-            width: 4.0,
+            backgrounds: (Background::Color(ACCENT_PHANTOM), Background::Color(BG_CARD_ELEVATED)),
+            width: 6.0,
             border: Border {
-                radius: Radius::from(2.0),
+                radius: Radius::from(999.0),
                 ..Default::default()
             },
         },
         handle: slider::Handle {
-            shape: slider::HandleShape::Circle { radius: 7.0 },
+            shape: slider::HandleShape::Circle { radius: 9.0 },
             background: Background::Color(handle_bg),
             border_width: 2.0,
-            border_color: ACCENT_VOLT,
+            border_color: ACCENT_PHANTOM,
         },
     }
 }
@@ -419,7 +651,7 @@ pub fn dark_pick_list(_theme: &Theme, status: pick_list::Status) -> pick_list::S
     let border_color = match status {
         pick_list::Status::Active => BORDER_SUBTLE,
         pick_list::Status::Hovered => BORDER_HOVER,
-        pick_list::Status::Opened { .. } => ACCENT_VOLT,
+        pick_list::Status::Opened { .. } => ACCENT_PHANTOM,
     };
     pick_list::Style {
         text_color: TEXT_PRIMARY,
@@ -429,7 +661,7 @@ pub fn dark_pick_list(_theme: &Theme, status: pick_list::Status) -> pick_list::S
         border: Border {
             color: border_color,
             width: 1.0,
-            radius: Radius::from(7.0),
+            radius: Radius::from(14.0),
         },
     }
 }
@@ -468,6 +700,7 @@ pub fn dark_scrollable(_theme: &Theme, status: scrollable::Status) -> scrollable
     }
 }
 
+#[allow(dead_code)]
 pub fn ram_status_color(pct: u32) -> Color {
     if pct >= 80 {
         ACCENT_RED
@@ -478,6 +711,7 @@ pub fn ram_status_color(pct: u32) -> Color {
     }
 }
 
+#[allow(dead_code)]
 pub fn health_score_color(score: u32) -> Color {
     if score >= 85 {
         ACCENT_GREEN

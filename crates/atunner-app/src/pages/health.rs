@@ -1,360 +1,450 @@
-//! Page 5: Hardware Health & Transparency — Health Score, Battery IOCTL, SSD SMART, Repasta, OEM Threshold & Service Audit.
+//! Page 5: Kesehatan — Phantom Obsidian Pitch-Black (#000000) Visual KPI Layout.
+//! Zero monospace text dumps, equal-height visual cards, strict 3-color matte, zero shadows.
 
 use atunner_core::health::ThermalStatusLevel;
 use iced::widget::{button, column, container, row, space, text, text_input, toggler};
 use iced::{Alignment, Element, Length};
 
-use crate::pages::common;
+use crate::pages::common::{self, FONT_BOLD, FONT_MONO_BOLD};
 use crate::state::{BatteryField, Message, UiState};
 use crate::theme;
 use crate::widgets::icons::{self, IconKind};
 
 pub fn view(state: &UiState) -> Element<'_, Message> {
-    let hw = &state.hardware;
     let rep = state.health_report.as_ref();
 
-    // 1. Top Hero Diagnostics Score Card
-    let (score_txt, score_color, advice_txt) = match rep {
+    // 1. Borderless Hero Health Score + Action Pills directly on #000000
+    let (score_num, score_ratio, temp_mb_label) = match rep {
         Some(r) => (
-            format!("{}/100", r.score),
-            theme::health_score_color(r.score),
-            r.recommendations.join("\n"),
+            format!("{}", r.score),
+            (r.score as f32 / 100.0).clamp(0.0, 1.0),
+            format!("Bersihkan Temp ({:.0} MB)", r.temp_junk_mb),
         ),
-        None => (
-            "--/100".into(),
-            theme::ACCENT_GREEN,
-            if state.health_loading {
-                "Memindai kesehatan baterai, SMART SSD, Event ID 37 & OS...".into()
-            } else {
-                "Klik 'Pindai Ulang' untuk memeriksa kesehatan perangkat keras.".into()
-            },
-        ),
+        None => ("--".into(), 0.0, "Bersihkan Temp".into()),
     };
 
-    let score_box = container(
-        column![
-            common::tabular_text(score_txt, 22.0, score_color),
-            text("HEALTH SCORE").size(9.5).color(theme::TEXT_MUTED),
-        ]
-        .spacing(2)
-        .align_x(Alignment::Center),
-    )
-    .width(Length::Fixed(116.0))
-    .padding([12, 10])
-    .style(theme::inset_box_style);
-
-    let hw_chips = row![
-        common::hw_chip(format!("Platform: {}", hw.platform_class)),
-        common::hw_chip(format!(
-            "CPU: {}C/{}T • Max {:.1} GHz",
-            hw.physical_cores,
-            hw.logical_processors,
-            hw.max_turbo_ghz()
-        )),
-        common::hw_chip(format!("Baseline TDP: {}W • OS 64-bit", hw.baseline_tdp_watts)),
+    let hero_left = row![
+        text(score_num)
+            .size(50.0)
+            .font(FONT_MONO_BOLD)
+            .color(theme::TEXT_PRIMARY),
+        text("/ 100")
+            .size(20.0)
+            .font(FONT_MONO_BOLD)
+            .color(theme::TEXT_MUTED),
+        container(
+            text("HEALTH SCORE")
+                .size(11.0)
+                .font(FONT_BOLD)
+                .color(theme::ACCENT_PHANTOM),
+        )
+        .padding([5, 12])
+        .style(theme::phantom_accent_pill_style),
     ]
-    .spacing(8);
+    .spacing(12)
+    .align_y(Alignment::Center)
+    .width(Length::Fill);
 
-    let score_card = container(
-        row![
-            score_box,
-            column![
-                text("Ringkasan Diagnostik & Saran Perawatan")
-                    .size(14)
-                    .color(theme::TEXT_PRIMARY),
-                text(advice_txt).size(11.8).color(theme::TEXT_SECONDARY),
-                hw_chips,
-            ]
-            .spacing(6)
-            .width(Length::Fill),
-            button(text(if state.health_loading {
+    let hero_actions = row![
+        button(text(temp_mb_label).size(12.5).font(FONT_BOLD))
+            .padding([12, 18])
+            .style(theme::phantom_pill_secondary_button)
+            .on_press_maybe((!state.is_busy).then_some(Message::CleanTemp)),
+        button(
+            text(if state.health_loading {
                 "Memindai..."
             } else {
                 "Pindai Ulang"
             })
-            .size(12))
-            .padding([8, 14])
-            .style(theme::accent_button(theme::ACCENT_VOLT, theme::ACCENT_VOLT))
-            .on_press_maybe((!state.is_busy && !state.health_loading).then_some(Message::RefreshHealth(true))),
-        ]
+            .size(13.0)
+            .font(FONT_BOLD),
+        )
+        .padding([12, 24])
+        .style(theme::phantom_pill_primary_button)
+        .on_press_maybe(
+            (!state.is_busy && !state.health_loading).then_some(Message::RefreshHealth(true)),
+        ),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
+
+    let mut hero_col = column![
+        row![hero_left, hero_actions]
+            .spacing(20)
+            .align_y(Alignment::Center),
+        common::progress_bar(score_ratio, theme::ACCENT_PHANTOM, 7.0),
+    ]
+    .spacing(12)
+    .width(Length::Fill);
+
+    // Clean short recommendation lines (borderless)
+    if let Some(r) = rep {
+        if !r.recommendations.is_empty() {
+            let mut rec_col = column![].spacing(4);
+            for rec in r.recommendations.iter().take(2) {
+                rec_col = rec_col.push(
+                    row![
+                        text("•")
+                            .size(12.5)
+                            .font(FONT_BOLD)
+                            .color(theme::ACCENT_PHANTOM),
+                        text(rec).size(12.2).color(theme::TEXT_SECONDARY),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                );
+            }
+            hero_col = hero_col.push(rec_col);
+        }
+    }
+
+    // 2. Three Equal-Height Visual KPI Cards (Zero monospace text dumps!)
+    let batt_card = build_battery_kpi_card(rep);
+    let storage_card = build_storage_kpi_card(rep);
+    let thermal_card = build_thermal_kpi_card(state, rep);
+
+    let kpi_grid = row![batt_card, storage_card, thermal_card]
         .spacing(16)
-        .align_y(Alignment::Center),
-    )
-    .width(Length::Fill)
-    .padding(16)
-    .style(theme::card_style);
-
-    // 2. Three-Column Pitwall Diagnostics Grid
-    let batt_body = match rep {
-        Some(r) if r.design_capacity_mwh > 0 => {
-            let status = if r.battery_wear_pct <= 15.0 {
-                "Prima"
-            } else if r.battery_wear_pct <= 30.0 {
-                "Baik (Wajar)"
-            } else {
-                "Perlu Kalibrasi / Ganti"
-            };
-            format!(
-                "ID Baterai: {}\nKapasitas: {} / {} mWh\nWear Level: {:.1}% ({})\nSiklus Cas: {}x\nTips: Jaga di 20%–80% untuk awet.",
-                r.battery_id,
-                r.full_charge_capacity_mwh,
-                r.design_capacity_mwh,
-                r.battery_wear_pct,
-                status,
-                r.cycle_count
-            )
-        }
-        Some(_) => "Data baterai tidak terdeteksi (Desktop / tanpa baterai).".into(),
-        None => "Memuat via Battery IOCTL...".into(),
-    };
-
-    let batt_card = health_card(
-        "Baterai & Daya",
-        IconKind::Battery,
-        theme::ACCENT_GREEN,
-        column![common::tabular_text(batt_body, 11.5, theme::TEXT_SECONDARY)].into(),
-    );
-
-    let (ssd_body, os_body) = match rep {
-        Some(r) => {
-            let smart = if r.ssd_smart_supported {
-                format!(
-                    "Suhu SSD: {}°C  •  Wear: {}%\nJam Nyala: {} jam",
-                    r.ssd_temp_c, r.ssd_wear_pct, r.ssd_power_on_hours
-                )
-            } else {
-                "SMART SSD: Butuh Admin / NVMe driver.".into()
-            };
-            let s = format!(
-                "Drive Sistem: {:.1} GB bebas / {:.1} GB ({:.1}%)\n{}",
-                r.system_drive_free_gb, r.system_drive_total_gb, r.system_drive_free_pct, smart
-            );
-            let o = format!(
-                "Uptime Windows: {:.1} hari\nSampah Temp: {:.1} MB\nPending Reboot: {}",
-                r.uptime_days,
-                r.temp_junk_mb,
-                if r.reboot_required {
-                    "Ya (Perlu Restart)"
-                } else {
-                    "Tidak"
-                }
-            );
-            (s, o)
-        }
-        None => ("Memuat...".into(), "Memuat...".into()),
-    };
-
-    let storage_card = health_card(
-        "Storage & Kebersihan OS",
-        IconKind::Memory,
-        theme::ACCENT_BLUE,
-        column![
-            common::tabular_text(ssd_body, 11.5, theme::TEXT_SECONDARY),
-            common::tabular_text(os_body, 11.5, theme::TEXT_SECONDARY),
-            button(text("Bersihkan Sampah Temp").size(11.5))
-                .padding([6, 12])
-                .style(theme::accent_button(theme::ACCENT_RED, theme::ACCENT_RED))
-                .on_press_maybe((!state.is_busy).then_some(Message::CleanTemp)),
-        ]
-        .spacing(8)
-        .into(),
-    );
-
-    let (thermal_body, thermal_pill_color, thermal_pill_txt) = match rep {
-        Some(r) => {
-            let live_t = state
-                .telemetry
-                .temp_celsius
-                .or(r.acpi_temp_c)
-                .map(|t| format!("{t:.1}°C"))
-                .unwrap_or_else(|| "Tidak diekspos BIOS".into());
-            let idle_t = r
-                .idle_avg_temp_c
-                .map(|t| format!("{t:.1}°C"))
-                .unwrap_or_else(|| "--".into());
-            let peak_t = r
-                .peak_temp_c
-                .map(|t| format!("{t:.1}°C"))
-                .unwrap_or_else(|| "--".into());
-            let bridge_txt = if state.vendor_status.available {
-                format!("Terhubung ({})", state.vendor_status.display_name)
-            } else {
-                "Tier-1 Universal (Windows)".into()
-            };
-            let body = format!(
-                "Suhu Live: {live_t}  •  Idle: {idle_t}  •  Peak: {peak_t}\nEvent ID 37 (7 hari): {}x  •  AC Throttle: {}x\nStress >=88°C: {}x  •  Power: {bridge_txt}\nCPU Max Spec: {:.1} GHz ({}W)",
-                r.throttle_events_7d,
-                r.context_throttle_count,
-                r.high_temp_stress_count,
-                hw.max_turbo_ghz(),
-                hw.baseline_tdp_watts
-            );
-            let col = match r.thermal_status_level {
-                ThermalStatusLevel::Repaste => theme::ACCENT_RED,
-                ThermalStatusLevel::Warm => theme::ACCENT_AMBER,
-                ThermalStatusLevel::Optimal => theme::ACCENT_GREEN,
-            };
-            let pill = if r.repaste_checklist.is_empty() {
-                r.thermal_status_label.clone()
-            } else {
-                format!("{}\n{}", r.thermal_status_label, r.repaste_checklist)
-            };
-            (body, col, pill)
-        }
-        None => ("Memuat...".into(), theme::ACCENT_GREEN, "MEMERIKSA...".into()),
-    };
-
-    let thermal_pill = container(text(thermal_pill_txt).size(10.8).color(thermal_pill_color))
-        .width(Length::Fill)
-        .padding([6, 9])
-        .style(theme::notice_style(theme::BG_INPUT, thermal_pill_color));
-
-    let thermal_card = health_card(
-        "Termal, CPU & Throttling",
-        IconKind::Cpu,
-        theme::ACCENT_AMBER,
-        column![
-            common::tabular_text(thermal_body, 11.5, theme::TEXT_SECONDARY),
-            thermal_pill,
-        ]
-        .spacing(8)
-        .into(),
-    );
-
-    let diag_grid = row![batt_card, storage_card, thermal_card]
-        .spacing(10)
         .width(Length::Fill);
 
-    // 3. Battery Charge Threshold / Smart Care Card
+    // 3. Compact Balanced Battery Care Strip (zero awkward empty gap)
     let bf = &state.battery_form;
-    let bt_info = format!(
-        "Backend: {}  •  {}",
-        bf.status.backend_name, bf.status.notes
-    );
-    let batt_thresh_card = common::group_card(
-        if bf.status.hardware_supported {
-            "Battery Charge Threshold (ThinkPad / OEM Hardware)"
-        } else {
-            "Battery Care Alert (20%–80% Longevity Guard)"
-        },
-        column![
-            text(bt_info).size(11.8).color(theme::TEXT_SECONDARY),
-            row![
-                toggler(bf.enabled)
-                    .on_toggle(|v| Message::BatteryChanged(BatteryField::Enabled(v)))
-                    .size(20.0)
-                    .style(theme::dark_toggler),
-                text("Aktifkan Threshold / Smart Alert")
-                    .size(12)
+    let batt_care_title = if bf.status.hardware_supported {
+        "Battery Charge Threshold (OEM Hardware)"
+    } else {
+        "Battery Care Alert (20%–80%)"
+    };
+
+    let batt_care_sub = if bf.status.hardware_supported {
+        bf.status.backend_name.as_str()
+    } else {
+        "Notifikasi batas cas 20%–80%"
+    };
+
+    let batt_care_surface = container(
+        row![
+            toggler(bf.enabled)
+                .on_toggle(|v| Message::BatteryChanged(BatteryField::Enabled(v)))
+                .size(20.0)
+                .style(theme::dark_toggler),
+            column![
+                text(batt_care_title)
+                    .size(14.5)
+                    .font(FONT_BOLD)
                     .color(theme::TEXT_PRIMARY),
+                text(batt_care_sub)
+                    .size(11.8)
+                    .color(theme::TEXT_MUTED),
             ]
-            .spacing(10)
-            .align_y(Alignment::Center),
+            .spacing(2)
+            .width(Length::Fill),
             row![
-                text("Mulai Cas (%):").size(11.5).color(theme::TEXT_SECONDARY),
+                text("Min").size(11.5).color(theme::TEXT_MUTED),
                 text_input("25", &bf.start_pct_text)
                     .on_input(|v| Message::BatteryChanged(BatteryField::StartPct(v)))
-                    .width(Length::Fixed(64.0))
-                    .padding([6, 8])
+                    .width(Length::Fixed(62.0))
+                    .padding([9, 10])
                     .style(theme::dark_text_input),
-                text("Berhenti Cas (%):")
-                    .size(11.5)
-                    .color(theme::TEXT_SECONDARY),
+                text("Max").size(11.5).color(theme::TEXT_MUTED),
                 text_input("80", &bf.stop_pct_text)
                     .on_input(|v| Message::BatteryChanged(BatteryField::StopPct(v)))
-                    .width(Length::Fixed(64.0))
-                    .padding([6, 8])
+                    .width(Length::Fixed(62.0))
+                    .padding([9, 10])
                     .style(theme::dark_text_input),
-                space::horizontal(),
-                button(text("Terapkan Batas Baterai").size(11.5))
-                    .padding([7, 13])
-                    .style(theme::accent_button(theme::ACCENT_GREEN, theme::ACCENT_GREEN))
+                button(text("Simpan").size(12.5).font(FONT_BOLD))
+                    .padding([10, 18])
+                    .style(theme::phantom_pill_primary_button)
                     .on_press_maybe((!state.is_busy).then_some(Message::ApplyBatteryThreshold)),
             ]
             .spacing(10)
             .align_y(Alignment::Center),
         ]
-        .spacing(10)
-        .into(),
-    );
+        .spacing(16)
+        .align_y(Alignment::Center),
+    )
+    .width(Length::Fill)
+    .padding([18, 22])
+    .style(theme::phantom_surface_style);
 
-    // 4. Service Transparency Audit Card
-    let mut audit_col = column![
-        text(
-            "ATunnerCode tidak memasang driver kernel Ring-0 tersembunyi dan tidak mengirim telemetri keluar. Status nyata service & modul yang diaudit:"
-        )
-        .size(11.8)
-        .color(theme::TEXT_SECONDARY),
+    // 4. Clean Borderless Service Transparency Audit directly on #000000
+    let mut audit_section = column![
+        text("Transparansi Service")
+            .size(16.0)
+            .font(FONT_BOLD)
+            .color(theme::TEXT_PRIMARY),
     ]
-    .spacing(8);
+    .spacing(12)
+    .width(Length::Fill);
 
     if let Some(r) = rep {
         for chunk in r.service_audit.chunks(2) {
-            let mut r_row = row![].spacing(10).width(Length::Fill);
+            let mut r_row = row![].spacing(32).width(Length::Fill);
             for (k, v) in chunk {
-                let item = container(
-                    row![
-                        text(k).size(11.5).color(theme::TEXT_PRIMARY),
-                        space::horizontal(),
-                        text(v).size(11.5).color(theme::ACCENT_VOLT),
-                    ]
-                    .align_y(Alignment::Center),
-                )
-                .width(Length::Fill)
-                .padding([8, 12])
-                .style(theme::inset_box_style);
+                let is_active_val = v.contains("Running") || v.contains("Enabled") || v.contains("Aktif");
+                let item = row![
+                    text(k).size(12.5).color(theme::TEXT_PRIMARY),
+                    space::horizontal(),
+                    text(v)
+                        .size(11.8)
+                        .font(FONT_MONO_BOLD)
+                        .color(if is_active_val {
+                            theme::ACCENT_PHANTOM
+                        } else {
+                            theme::TEXT_MUTED
+                        }),
+                ]
+                .align_y(Alignment::Center)
+                .width(Length::Fill);
                 r_row = r_row.push(item);
             }
             if chunk.len() == 1 {
                 r_row = r_row.push(space::horizontal().width(Length::Fill));
             }
-            audit_col = audit_col.push(r_row);
+            audit_section = audit_section.push(r_row);
+            audit_section = audit_section.push(common::divider());
         }
     } else {
-        audit_col = audit_col.push(text("Memuat audit service...").size(11.5).color(theme::TEXT_MUTED));
+        audit_section = audit_section.push(
+            text("Memuat audit service...")
+                .size(12.0)
+                .color(theme::TEXT_MUTED),
+        );
     }
 
-    let audit_card = common::group_card(
-        "Transparansi Service & Akses Sistem",
-        audit_col.into(),
-    );
-
-    column![
-        common::page_header(
-            "Kesehatan Perangkat Keras & Transparansi Sistem",
-            "Pemantauan berbasis kondisi nyata (Battery IOCTL, SSD SMART, Event ID 37, & Kebersihan OS) tanpa driver kernel Ring-0."
-        ),
-        score_card,
-        diag_grid,
-        batt_thresh_card,
-        audit_card,
-    ]
-    .spacing(14)
-    .width(Length::Fill)
-    .into()
+    column![hero_col, kpi_grid, batt_care_surface, audit_section]
+        .spacing(24)
+        .width(Length::Fill)
+        .into()
 }
 
-fn health_card<'a>(
-    title: &'a str,
+fn build_battery_kpi_card(
+    rep: Option<&atunner_core::health::HealthReport>,
+) -> Element<'static, Message> {
+    let (badge, hero_val, ratio, k1, v1, k2, v2) = match rep {
+        Some(r) if r.design_capacity_mwh > 0 => {
+            let health_pct = (100.0_f64 - r.battery_wear_pct).clamp(0.0, 100.0);
+            let badge = if r.battery_wear_pct <= 15.0 {
+                "Prima"
+            } else if r.battery_wear_pct <= 30.0 {
+                "Baik"
+            } else {
+                "Wear Tinggi"
+            };
+            (
+                badge.to_string(),
+                format!("{health_pct:.0}%"),
+                (health_pct / 100.0) as f32,
+                "Kapasitas",
+                format!(
+                    "{:.1} / {:.1} Wh",
+                    r.full_charge_capacity_mwh as f64 / 1000.0,
+                    r.design_capacity_mwh as f64 / 1000.0
+                ),
+                "Siklus & Wear",
+                format!("{}x  •  {:.1}%", r.cycle_count, r.battery_wear_pct),
+            )
+        }
+        Some(_) => (
+            "Desktop".into(),
+            "AC".into(),
+            1.0,
+            "Status",
+            "Tanpa baterai".into(),
+            "Sumber",
+            "AC langsung".into(),
+        ),
+        None => (
+            "Memuat".into(),
+            "--".into(),
+            0.0,
+            "Kapasitas",
+            "--".into(),
+            "Siklus",
+            "--".into(),
+        ),
+    };
+
+    kpi_card(
+        "Baterai",
+        IconKind::Battery,
+        badge,
+        hero_val,
+        "Kesehatan sel",
+        ratio,
+        (k1, v1),
+        (k2, v2),
+    )
+}
+
+fn build_storage_kpi_card(
+    rep: Option<&atunner_core::health::HealthReport>,
+) -> Element<'static, Message> {
+    let (badge, hero_val, ratio, k1, v1, k2, v2) = match rep {
+        Some(r) => {
+            let used_ratio = (1.0_f32 - (r.system_drive_free_pct as f32 / 100.0_f32)).clamp(0.0, 1.0);
+            let smart_val = if r.ssd_smart_supported {
+                format!("{}°C • Wear {}%", r.ssd_temp_c, r.ssd_wear_pct)
+            } else {
+                "Butuh Admin".into()
+            };
+            (
+                format!("{:.0}% bebas", r.system_drive_free_pct),
+                format!("{:.1} GB", r.system_drive_free_gb),
+                used_ratio,
+                "Total Drive C:",
+                format!("{:.0} GB • Temp {:.0} MB", r.system_drive_total_gb, r.temp_junk_mb),
+                "SMART & Uptime",
+                format!("{smart_val} • {:.1}h", r.uptime_days),
+            )
+        }
+        None => (
+            "Memuat".into(),
+            "--".into(),
+            0.0,
+            "Total Drive",
+            "--".into(),
+            "SMART",
+            "--".into(),
+        ),
+    };
+
+    kpi_card(
+        "Storage & OS",
+        IconKind::Memory,
+        badge,
+        hero_val,
+        "Ruang kosong tersedia",
+        ratio,
+        (k1, v1),
+        (k2, v2),
+    )
+}
+
+fn build_thermal_kpi_card(
+    state: &UiState,
+    rep: Option<&atunner_core::health::HealthReport>,
+) -> Element<'static, Message> {
+    let (badge, hero_val, ratio, k1, v1, k2, v2) = match rep {
+        Some(r) => {
+            let live_opt = state.telemetry.temp_celsius.or(r.acpi_temp_c);
+            let hero = live_opt
+                .map(|t| format!("{t:.0}°C"))
+                .unwrap_or_else(|| "--°C".into());
+            let ratio = live_opt.map(|t| (t as f32 / 100.0).clamp(0.0, 1.0)).unwrap_or(0.0);
+            let badge = match r.thermal_status_level {
+                ThermalStatusLevel::Optimal => "Optimal",
+                ThermalStatusLevel::Warm => "Hangat",
+                ThermalStatusLevel::Repaste => "Cek Pasta",
+            };
+            let idle_s = r
+                .idle_avg_temp_c
+                .map(|t| format!("{t:.0}°C"))
+                .unwrap_or_else(|| "--".into());
+            let peak_s = r
+                .peak_temp_c
+                .map(|t| format!("{t:.0}°C"))
+                .unwrap_or_else(|| "--".into());
+            (
+                badge.to_string(),
+                hero,
+                ratio,
+                "Idle / Peak",
+                format!("{idle_s}  /  {peak_s}"),
+                "Event 37 / Stress",
+                format!("{}x  •  >=88°C {}x", r.throttle_events_7d, r.high_temp_stress_count),
+            )
+        }
+        None => (
+            "Memuat".into(),
+            "--°C".into(),
+            0.0,
+            "Idle / Peak",
+            "--".into(),
+            "Throttling",
+            "--".into(),
+        ),
+    };
+
+    kpi_card(
+        "Termal CPU",
+        IconKind::Cpu,
+        badge,
+        hero_val,
+        "Suhu sensor aktif",
+        ratio,
+        (k1, v1),
+        (k2, v2),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn kpi_card(
+    title: &'static str,
     icon_kind: IconKind,
-    accent: iced::Color,
-    body: Element<'a, Message>,
-) -> Element<'a, Message> {
+    badge: String,
+    hero_value: String,
+    hero_caption: &'static str,
+    bar_ratio: f32,
+    row1: (&'static str, String),
+    row2: (&'static str, String),
+) -> Element<'static, Message> {
     container(
         column![
             row![
-                icons::icon(icon_kind, accent, 15.0),
-                text(title).size(13).color(theme::TEXT_PRIMARY),
+                icons::icon(icon_kind, theme::ACCENT_PHANTOM, 18.0),
+                text(title)
+                    .size(14.5)
+                    .font(FONT_BOLD)
+                    .color(theme::TEXT_PRIMARY),
+                space::horizontal(),
+                container(
+                    text(badge)
+                        .size(10.8)
+                        .font(FONT_BOLD)
+                        .color(theme::ACCENT_PHANTOM),
+                )
+                .padding([4, 10])
+                .style(theme::phantom_accent_pill_style),
             ]
-            .spacing(7)
+            .spacing(8)
             .align_y(Alignment::Center),
-            body,
+            column![
+                text(hero_value)
+                    .size(32.0)
+                    .font(FONT_MONO_BOLD)
+                    .color(theme::TEXT_PRIMARY),
+                text(hero_caption).size(11.5).color(theme::TEXT_MUTED),
+            ]
+            .spacing(2),
+            common::progress_bar(bar_ratio, theme::ACCENT_PHANTOM, 6.0),
+            common::divider(),
+            column![
+                row![
+                    text(row1.0).size(11.5).color(theme::TEXT_MUTED),
+                    space::horizontal(),
+                    text(row1.1)
+                        .size(11.8)
+                        .font(FONT_MONO_BOLD)
+                        .color(theme::TEXT_PRIMARY),
+                ]
+                .align_y(Alignment::Center),
+                row![
+                    text(row2.0).size(11.5).color(theme::TEXT_MUTED),
+                    space::horizontal(),
+                    text(row2.1)
+                        .size(11.8)
+                        .font(FONT_MONO_BOLD)
+                        .color(theme::TEXT_SECONDARY),
+                ]
+                .align_y(Alignment::Center),
+            ]
+            .spacing(6),
         ]
-        .spacing(8)
+        .spacing(14)
         .width(Length::Fill),
     )
     .width(Length::Fill)
-    .padding(14)
-    .style(theme::card_style)
+    .padding([20, 22])
+    .style(theme::phantom_surface_style)
     .into()
 }

@@ -1,9 +1,9 @@
-//! Page 2: CPU & Display — Custom AC Tuning (powrprof), 15s Thermal Calibration & Dynamic Intel DPST.
+//! Page 2: CPU & Layar — Phantom Obsidian Pitch-Black (#000000) Matte Chunky UI.
 
 use iced::widget::{button, column, pick_list, row, slider, text, text_input};
 use iced::{Alignment, Element, Length};
 
-use crate::pages::common;
+use crate::pages::common::{self, FONT_BOLD, FONT_MONO_BOLD};
 use crate::state::{BoostModeOption, CpuField, IgpuModeOption, Message, UiState};
 use crate::theme;
 
@@ -12,44 +12,32 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
     let hw = &state.hardware;
 
     let cpu_title = if hw.is_intel() {
-        format!("Tuning CPU & {}", hw.gpu_summary.replace("Intel(R) ", ""))
+        format!("CPU & {}", hw.gpu_summary.replace("Intel(R) ", ""))
     } else {
-        format!("Tuning CPU ({}) & iGPU", hw.platform_class)
+        format!("CPU ({}) & iGPU", hw.platform_class)
     };
-    let subtitle = format!(
-        "Atur agresivitas Turbo Boost (Max {:.1} GHz), frekuensi min/max, EPP, manajemen daya iGPU, dan stabilitas kecerahan layar.",
-        hw.max_turbo_ghz()
-    );
+    let subtitle = format!("Max {:.1} GHz • Native PowerProf", hw.max_turbo_ghz());
 
-    let boost_row = row![
-        common::setting_label(
-            "Mode Turbo Boost CPU",
-            "Menentukan agresivitas clock prosesor. Pilih 'Efficient Enabled' untuk harian atau 'Aggressive' dengan pendingin optimal."
-        ),
-        pick_list(BoostModeOption::ALL, Some(f.boost_mode), |opt| {
-            Message::CpuChanged(CpuField::BoostMode(opt))
-        })
-        .width(Length::Fixed(260.0))
-        .padding([7, 10])
-        .text_size(12.2)
-        .style(theme::dark_pick_list),
-    ]
-    .spacing(16)
-    .align_y(Alignment::Center);
-
-    let epp_row = row![
-        common::setting_label(
-            "SpeedShift / CPPC EPP (0 = Ngebut, 100 = Hemat)",
-            "Mengatur seberapa cepat CPU merespons beban kerja. 0 = clock maksimal instan."
-        ),
+    // 1. Borderless Hero Header + Action Pills
+    let header = row![
+        column![
+            text(cpu_title)
+                .size(26.0)
+                .font(FONT_BOLD)
+                .color(theme::TEXT_PRIMARY),
+            text(subtitle).size(12.8).color(theme::TEXT_SECONDARY),
+        ]
+        .spacing(5)
+        .width(Length::Fill),
         row![
-            slider(0..=100, f.epp_val, |v| {
-                Message::CpuChanged(CpuField::Epp(v))
-            })
-            .step(5u32)
-            .width(Length::Fixed(200.0))
-            .style(theme::dark_slider),
-            common::tabular_text(format!("{:>3}%", f.epp_val), 13.0, theme::ACCENT_BLUE),
+            button(text("Kalibrasi 15 Detik").size(12.5).font(FONT_BOLD))
+                .padding([12, 18])
+                .style(theme::phantom_pill_secondary_button)
+                .on_press_maybe((!state.is_busy).then_some(Message::StartCalibration)),
+            button(text("Terapkan CPU & iGPU").size(13.0).font(FONT_BOLD))
+                .padding([12, 22])
+                .style(theme::phantom_pill_primary_button)
+                .on_press_maybe((!state.is_busy).then_some(Message::ApplyCustomAc)),
         ]
         .spacing(10)
         .align_y(Alignment::Center),
@@ -57,79 +45,83 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
     .spacing(16)
     .align_y(Alignment::Center);
 
+    // 2. Single Clean Tuning Surface
+    let boost_row = row![
+        common::setting_label("Mode Turbo Boost", "Agresivitas clock prosesor"),
+        pick_list(BoostModeOption::ALL, Some(f.boost_mode), |opt| {
+            Message::CpuChanged(CpuField::BoostMode(opt))
+        })
+        .width(Length::Fixed(270.0))
+        .padding([10, 14])
+        .text_size(12.5)
+        .style(theme::dark_pick_list),
+    ]
+    .spacing(16)
+    .align_y(Alignment::Center);
+
+    let epp_row = row![
+        common::setting_label("SpeedShift / CPPC EPP", "0 = ngebut • 100 = hemat"),
+        row![
+            slider(0..=100, f.epp_val, |v| {
+                Message::CpuChanged(CpuField::Epp(v))
+            })
+            .step(5u32)
+            .width(Length::Fixed(210.0))
+            .style(theme::dark_slider),
+            text(format!("{:>3}%", f.epp_val))
+                .size(14.5)
+                .font(FONT_MONO_BOLD)
+                .color(theme::ACCENT_PHANTOM),
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center),
+    ]
+    .spacing(16)
+    .align_y(Alignment::Center);
+
     let min_row = row![
-        common::setting_label(
-            "Batas Minimal CPU (%)",
-            "Set ke 100% saat mode Overclock agar clock CPU selalu siaga di frekuensi tinggi (default: 5%)."
-        ),
+        common::setting_label("Minimal CPU (%)", "Default 5% • 100% untuk OC"),
         text_input("5", &f.min_cpu_text)
             .on_input(|v| Message::CpuChanged(CpuField::MinCpu(v)))
-            .width(Length::Fixed(90.0))
-            .padding([7, 10])
+            .width(Length::Fixed(96.0))
+            .padding([10, 14])
             .style(theme::dark_text_input),
     ]
     .spacing(16)
     .align_y(Alignment::Center);
 
     let max_row = row![
-        common::setting_label(
-            "Batas Maksimal CPU (%)",
-            "100% membuka penuh Turbo Boost; turunkan ke 85–95% jika ingin menjaga suhu tetap rendah."
-        ),
+        common::setting_label("Maksimal CPU (%)", "100% Turbo penuh • 85–95% lebih adem"),
         text_input("100", &f.max_cpu_text)
             .on_input(|v| Message::CpuChanged(CpuField::MaxCpu(v)))
-            .width(Length::Fixed(90.0))
-            .padding([7, 10])
+            .width(Length::Fixed(96.0))
+            .padding([10, 14])
             .style(theme::dark_text_input),
     ]
     .spacing(16)
     .align_y(Alignment::Center);
 
     let igpu_row = row![
-        common::setting_label(
-            "Manajemen Daya iGPU",
-            "Mengatur prioritas daya grafis terintegrasi untuk rendering UI, video HD, dan game ringan."
-        ),
+        common::setting_label("Manajemen Daya iGPU", "Prioritas grafis terintegrasi"),
         pick_list(IgpuModeOption::ALL, Some(f.igpu_mode), |opt| {
             Message::CpuChanged(CpuField::IgpuMode(opt))
         })
-        .width(Length::Fixed(260.0))
-        .padding([7, 10])
-        .text_size(12.2)
+        .width(Length::Fixed(270.0))
+        .padding([10, 14])
+        .text_size(12.5)
         .style(theme::dark_pick_list),
     ]
     .spacing(16)
     .align_y(Alignment::Center);
 
-    let dpst_status_text = match f.dpst_enabled {
-        Some(true) => "Status saat ini: Aktif",
-        Some(false) => "Status saat ini: Nonaktif (Disarankan)",
-        None => "Status: Adapter Intel iGPU tidak terdeteksi",
-    };
-
-    let apply_row = row![
-        button(text("Terapkan Pengaturan CPU & iGPU").size(12.5))
-            .padding([9, 18])
-            .style(theme::accent_button(theme::ACCENT_BLUE, theme::ACCENT_BLUE))
-            .on_press_maybe((!state.is_busy).then_some(Message::ApplyCustomAc)),
-        button(text("Kalibrasi Pendingin (15 Detik)").size(12.5))
-            .padding([9, 16])
-            .style(theme::outline_button(theme::ACCENT_GREEN))
-            .on_press_maybe((!state.is_busy).then_some(Message::StartCalibration)),
-    ]
-    .spacing(10);
-
     let ceiling_note = if state.settings.thermal_ceiling_watts >= 12 {
-        format!(
-            "Thermal Ceiling terkalibrasi: {}W (digunakan otomatis untuk membatasi preset agar tidak throttling).",
-            state.settings.thermal_ceiling_watts
-        )
+        format!("Thermal Ceiling: {}W", state.settings.thermal_ceiling_watts)
     } else {
-        "Belum dikalibrasi — jalankan 'Kalibrasi Pendingin (15 Detik)' untuk menemukan batas daya stabil laptop Anda.".into()
+        "Thermal Ceiling: Belum dikalibrasi".into()
     };
 
-    let card = common::group_card(
-        "Pengaturan Halus (Tier-1 Universal • Native powrprof • Saat AC)",
+    let surface = common::group_card(
+        "Kontrol CPU & Grafis",
         column![
             boost_row,
             common::divider(),
@@ -142,43 +134,39 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
             igpu_row,
             common::divider(),
             common::toggle_row(
-                "Pendinginan Aktif (Kipas Prioritas)",
-                "Kipas akan berputar maksimal lebih dulu sebelum CPU menurunkan kecepatan (thermal throttling).",
+                "Pendinginan Aktif",
+                "Kipas maksimal sebelum CPU throttle",
                 f.active_cooling,
                 |v| Message::CpuChanged(CpuField::ActiveCooling(v)),
                 false,
             ),
             if f.dpst_enabled.is_some() {
                 common::toggle_row(
-                    "Intel DPST (Auto-Contrast Layar — Dynamic Display Enumeration)",
-                    "DPST sering membuat layar berubah terang/redup sendiri. Matikan agar warna & kecerahan layar stabil (butuh restart).",
+                    "Intel DPST (Auto-Contrast)",
+                    "Matikan agar kecerahan stabil (butuh restart)",
                     f.dpst_enabled.unwrap_or(false),
                     Message::ToggleDpst,
                     true,
                 )
             } else {
                 common::toggle_row_disabled(
-                    "Intel DPST (Auto-Contrast Layar) — Tidak Tersedia",
-                    "Adapter Intel iGPU dengan DPST tidak terdeteksi di perangkat ini, jadi pengaturan ini dinonaktifkan.",
+                    "Intel DPST",
+                    "Tidak tersedia di perangkat ini",
                     false,
                     true,
                 )
             },
-            text(dpst_status_text)
-                .size(11.5)
-                .color(theme::ACCENT_AMBER),
-            text(ceiling_note).size(11.5).color(theme::TEXT_SECONDARY),
-            apply_row,
         ]
-        .spacing(10)
+        .spacing(14)
         .into(),
     );
 
     column![
-        common::page_header(cpu_title, subtitle),
-        card,
+        header,
+        surface,
+        text(ceiling_note).size(11.8).color(theme::TEXT_MUTED),
     ]
-    .spacing(14)
+    .spacing(20)
     .width(Length::Fill)
     .into()
 }

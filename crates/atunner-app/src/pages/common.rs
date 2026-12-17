@@ -1,21 +1,35 @@
 //! Shared Clean Slate Dark page primitives (cards, toggles, progress bars, inputs).
 
+use iced::font::Weight;
 use iced::widget::{column, container, row, text, text_input, toggler};
 use iced::{Alignment, Color, Element, Font, Length};
 
 use crate::theme;
+
+pub const FONT_BOLD: Font = Font {
+    weight: Weight::Bold,
+    ..Font::DEFAULT
+};
+
+pub const FONT_MONO_BOLD: Font = Font {
+    weight: Weight::Bold,
+    ..Font::MONOSPACE
+};
 
 pub fn page_header<'a, Message: 'a>(
     title: impl Into<String>,
     subtitle: impl Into<String>,
 ) -> Element<'a, Message> {
     column![
-        text(title.into()).size(19.5).color(theme::TEXT_PRIMARY),
+        text(title.into())
+            .size(26.0)
+            .font(FONT_BOLD)
+            .color(theme::TEXT_PRIMARY),
         text(subtitle.into())
-            .size(12.2)
+            .size(12.8)
             .color(theme::TEXT_SECONDARY),
     ]
-    .spacing(4)
+    .spacing(5)
     .into()
 }
 
@@ -25,16 +39,27 @@ pub fn group_card<'a, Message: 'a>(
 ) -> Element<'a, Message> {
     container(
         column![
-            text(title).size(14).color(theme::TEXT_PRIMARY),
+            text(title)
+                .size(15.5)
+                .font(FONT_BOLD)
+                .color(theme::TEXT_PRIMARY),
             content,
         ]
-        .spacing(12)
+        .spacing(16)
         .width(Length::Fill),
     )
     .width(Length::Fill)
-    .padding([16, 18])
-    .style(theme::card_style)
+    .padding([22, 24])
+    .style(theme::phantom_surface_style)
     .into()
+}
+
+pub fn v_divider<'a, Message: 'a>(height: f32) -> Element<'a, Message> {
+    container(text("").size(1))
+        .width(Length::Fixed(1.0))
+        .height(Length::Fixed(height))
+        .style(theme::vertical_divider_style)
+        .into()
 }
 
 pub fn divider<'a, Message: 'a>() -> Element<'a, Message> {
@@ -45,13 +70,14 @@ pub fn divider<'a, Message: 'a>() -> Element<'a, Message> {
         .into()
 }
 
+#[allow(dead_code)]
 pub fn hw_chip<'a, Message: 'a>(label: impl Into<String>) -> Element<'a, Message> {
     container(
         text(label.into())
-            .size(11.2)
+            .size(11.5)
             .color(theme::TEXT_SECONDARY),
     )
-    .padding([4, 9])
+    .padding([7, 13])
     .style(theme::chip_style)
     .into()
 }
@@ -163,14 +189,14 @@ pub fn labeled_input<'a, Message: Clone + 'a>(
     on_input: impl Fn(String) -> Message + 'a,
 ) -> Element<'a, Message> {
     column![
-        text(label).size(11.5).color(theme::TEXT_SECONDARY),
+        text(label).size(11.8).color(theme::TEXT_SECONDARY),
         text_input(placeholder, value)
             .on_input(on_input)
-            .padding([7, 10])
-            .size(12.5)
+            .padding([10, 14])
+            .size(13.0)
             .style(theme::dark_text_input),
     ]
-    .spacing(4)
+    .spacing(6)
     .width(Length::Fill)
     .into()
 }

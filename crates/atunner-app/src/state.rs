@@ -172,21 +172,84 @@ pub enum ModalState {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OverlayPhase {
+    #[default]
+    Hidden,
+    CurtainUp,
+    Running,
+    Checkmark,
+    CurtainDown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OverlayMetricsKind {
+    #[default]
+    None,
+    RamClean,
+    PowerCpu,
+}
+
+#[derive(Debug, Clone)]
+pub struct OverlayStep {
+    pub label: String,
+    pub status: String,
+    pub is_error: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct ProgressBanner {
     pub visible: bool,
+    pub phase: OverlayPhase,
+    pub metrics_kind: OverlayMetricsKind,
+    pub curtain_t: f32,
+    pub check_t: f32,
     pub percent: u8,
+    pub display_percent: f32,
+    pub finished: bool,
+    pub anim_tick: u32,
+    pub phase_ticks: u16,
     pub message: String,
+    pub final_message: Option<String>,
     pub accent: Color,
+    /// Real backend steps/details captured from actual execution (zero fake entries).
+    pub real_steps: Vec<OverlayStep>,
+    // Baseline & smoothly interpolated realtime metrics shown in the overlay
+    pub start_ram_gb: f64,
+    pub start_ram_pct: u32,
+    pub display_ram_gb: f64,
+    pub display_ram_pct: f32,
+    pub display_cpu_load: f32,
+    pub display_ghz: f32,
+    pub display_temp_c: Option<f32>,
+    pub display_watts: f32,
 }
 
 impl Default for ProgressBanner {
     fn default() -> Self {
         Self {
             visible: false,
+            phase: OverlayPhase::Hidden,
+            metrics_kind: OverlayMetricsKind::None,
+            curtain_t: 0.0,
+            check_t: 0.0,
             percent: 0,
+            display_percent: 0.0,
+            finished: false,
+            anim_tick: 0,
+            phase_ticks: 0,
             message: String::new(),
-            accent: theme::ACCENT_BLUE,
+            final_message: None,
+            accent: theme::ACCENT_PHANTOM,
+            real_steps: Vec::new(),
+            start_ram_gb: 0.0,
+            start_ram_pct: 0,
+            display_ram_gb: 0.0,
+            display_ram_pct: 0.0,
+            display_cpu_load: 0.0,
+            display_ghz: 0.0,
+            display_temp_c: None,
+            display_watts: 0.0,
         }
     }
 }
@@ -483,6 +546,7 @@ pub enum Message {
     ClearLogs,
     OpenFromToast,
     DismissToast(u64),
+    #[allow(dead_code)]
     HideProgressIfIdle,
 
     // Telemetry & Async updates

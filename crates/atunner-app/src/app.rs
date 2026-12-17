@@ -30,7 +30,8 @@ use crate::pages;
 use crate::pages::common;
 use crate::state::{
     ActivityAiForm, BatteryField, BatteryForm, CpuField, CpuForm, MemoryField, MemoryForm, Message,
-    ModalState, Page, ProgressBanner, TweaksField, TweaksForm, UiState, VendorField, VendorForm,
+    ModalState, OverlayMetricsKind, OverlayPhase, OverlayStep, Page, ProgressBanner, TweaksField,
+    TweaksForm, UiState, VendorField, VendorForm,
 };
 use crate::theme;
 use crate::tray::{TrayCmd, TrayController};
@@ -38,6 +39,7 @@ use crate::widgets::icons;
 use crate::widgets::log_drawer::{self, MAX_LOG_LINES};
 use crate::widgets::oscilloscope::{OscSample, OscilloscopeData};
 use crate::widgets::preset_editor::{self, PresetEditorDraft, PresetField};
+use crate::widgets::progress_overlay;
 use crate::widgets::spotlight_tour;
 use crate::widgets::toast_view::{self, ToastContent};
 use crate::win_window;
@@ -231,9 +233,10 @@ impl App {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
+        let tick_ms = if self.state.progress.visible { 16 } else { 50 };
         Subscription::batch([
             window::close_requests().map(Message::WindowCloseRequested),
-            iced::time::every(Duration::from_millis(50)).map(|_| Message::PollPlatformTick),
+            iced::time::every(Duration::from_millis(tick_ms)).map(|_| Message::PollPlatformTick),
             event::listen_with(|ev, _status, _id| match ev {
                 event::Event::Keyboard(keyboard::Event::KeyPressed {
                     key: keyboard::Key::Named(Named::Escape),
@@ -359,7 +362,7 @@ impl App {
             }
 
             Message::HideProgressIfIdle => {
-                if !self.state.is_busy {
+                if !self.state.is_busy && self.state.progress.finished && self.state.progress.display_percent >= 99.5 {
                     self.state.progress.visible = false;
                 }
                 Task::none()
@@ -465,9 +468,19 @@ impl App {
             }
 
             Message::TaskProgress(tp) => {
-                self.state.progress.visible = true;
-                self.state.progress.percent = tp.percent;
-                self.state.progress.message = tp.message;
+                // Record genuine backend progress step; never reset `finished` or reopen
+                // the overlay from a late queued message after the task already completed.
+                if self.state.progress.visible {
+                    self.push_real_step(tp.message.clone(), "Dibersihkan", false);
+                    if !self.state.progress.finished {
+                        self.state.progress.message = tp.message;
+                    }
+                    self.state.progress.percent = self.state.progress.percent.max(tp.percent).min(98);
+                } else if self.state.is_busy {
+                    self.start_overlay_curtain(tp.message.clone(), theme::ACCENT_PHANTOM);
+                    self.push_real_step(tp.message, "Dibersihkan", false);
+                    self.state.progress.percent = tp.percent.min(98);
+                }
                 Task::none()
             }
 
@@ -524,6 +537,7 @@ impl App {
                 match res {
                     Ok((msgs, summary)) => {
                         for m in msgs {
+                            self.push_real_step(m.clone(), "OK", false);
                             self.log(m);
                         }
                         let is_ac = self.state.telemetry.is_on_ac;
@@ -607,12 +621,13 @@ impl App {
                             .apply_power_profile(PowerProfile::BalancedDaily)
                             .await
                             .map_err(|e| e.to_string())?;
-                        let mut msgs = vec![format!(
+                        let mut msgs = mem_res.details.clone();
+                        msgs.push(format!(
                             "[Optimasi Cepat] RAM Dibebaskan: {:.1} MB ({}% -> {}%)",
                             mem_res.freed_mb(),
                             mem_res.before.load_percent,
                             mem_res.after.load_percent
-                        )];
+                        ));
                         msgs.extend(prof_rep.messages);
                         let summary = format!(
                             "Optimasi selesai — {:.1} MB dibebaskan & Mode Seimbang aktif!",
@@ -837,6 +852,12 @@ impl App {
                             r.before.load_percent,
                             r.after.load_percent
                         ));
+                        for d in &r.details {
+                            self.push_real_step(d.clone(), "Dibersihkan", false);
+                        }
+                        for err_line in &r.errors {
+                            self.push_real_step(err_line.clone(), "Catatan", true);
+                        }
                         if !r.errors.is_empty() {
                             self.log(format!("Catatan: {}", r.errors.join("; ")));
                         }
@@ -953,6 +974,7 @@ impl App {
                 match res {
                     Ok(msg) => {
                         self.sync_settings_from_service();
+                        self.push_real_step(msg.clone(), "Selesai", false);
                         self.log(msg.clone());
                         let is_ac = self.state.telemetry.is_on_ac;
                         let mut tasks = vec![self.finish_progress(msg, theme::ACCENT_GREEN)];
@@ -1673,7 +1695,7 @@ impl App {
             .height(Length::Fill)
             .style(theme::canvas_style);
 
-        match &self.state.modal {
+        let with_modal: Element<'_, Message> = match &self.state.modal {
             ModalState::None => base.into(),
             ModalState::Tour(step) => stack![
                 base,
@@ -1700,6 +1722,15 @@ impl App {
             .width(Length::Fill)
             .height(Length::Fill)
             .into(),
+        };
+
+        if self.state.progress.visible {
+            stack![with_modal, progress_overlay::view(&self.state)]
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into()
+        } else {
+            with_modal
         }
     }
 
@@ -1708,7 +1739,7 @@ impl App {
             icons::brand_logo(32.0),
             column![
                 text("ATunnerCode").size(14.5).color(theme::TEXT_PRIMARY),
-                text(format!("v{} • Laptop Suite", atunner_core::APP_VERSION))
+                text(format!("v{}", atunner_core::APP_VERSION))
                     .size(10.5)
                     .color(theme::TEXT_MUTED),
             ]
@@ -1717,68 +1748,75 @@ impl App {
         .spacing(10)
         .align_y(Alignment::Center);
 
-        let mut nav = column![].spacing(4).width(Length::Fill);
+        let mut nav = column![].spacing(6).width(Length::Fill);
         for page in Page::ALL {
             let active = self.state.active_page == page;
             let ic_color = if active {
-                theme::ACCENT_VOLT
+                theme::ACCENT_PHANTOM
             } else {
                 theme::TEXT_SECONDARY
             };
             let btn = button(
                 row![
-                    icons::icon(page.icon(), ic_color, 16.0),
-                    text(page.title()).size(12.5),
+                    icons::icon(page.icon(), ic_color, 17.0),
+                    text(page.title()).size(13.0),
                 ]
-                .spacing(10)
+                .spacing(12)
                 .align_y(Alignment::Center),
             )
             .width(Length::Fill)
-            .padding([9, 10])
+            .padding([11, 14])
             .style(theme::nav_item_button(active))
             .on_press(Message::SelectPage(page));
             nav = nav.push(btn);
         }
 
         let mem = &self.state.telemetry.memory;
-        let ram_color = theme::ram_status_color(mem.load_percent);
         let bottom_card = container(
             column![
                 row![
-                    text("RAM").size(11.5).color(theme::TEXT_SECONDARY),
+                    text("RAM").size(12.0).color(theme::TEXT_SECONDARY),
                     space::horizontal(),
-                    common::tabular_text(format!("{}%", mem.load_percent), 12.0, ram_color),
+                    common::tabular_text(
+                        format!("{}%", mem.load_percent),
+                        13.0,
+                        theme::ACCENT_PHANTOM,
+                    ),
                 ]
                 .align_y(Alignment::Center),
                 common::tabular_text(
-                    format!("{:.1} / {:.1} GB terpakai", mem.used_gb(), mem.total_gb()),
-                    10.5,
+                    format!("{:.1} / {:.1} GB", mem.used_gb(), mem.total_gb()),
+                    11.0,
                     theme::TEXT_MUTED,
                 ),
-                common::progress_bar(mem.load_percent as f32 / 100.0, ram_color, 5.0),
-                button(text("Bersihkan RAM").size(11.5))
-                    .width(Length::Fill)
-                    .padding([6, 8])
-                    .style(theme::accent_button(theme::ACCENT_VOLT, theme::ACCENT_VOLT))
-                    .on_press_maybe(
-                        (!self.state.is_busy)
-                            .then_some(Message::RunMemoryClean(CleanTrigger::Manual))
-                    ),
+                common::progress_bar(mem.load_percent as f32 / 100.0, theme::ACCENT_PHANTOM, 7.0),
+                button(
+                    container(text("Bersihkan RAM").size(12.0))
+                        .width(Length::Fill)
+                        .center_x(Length::Fill),
+                )
+                .width(Length::Fill)
+                .padding([10, 12])
+                .style(theme::phantom_primary_button)
+                .on_press_maybe(
+                    (!self.state.is_busy)
+                        .then_some(Message::RunMemoryClean(CleanTrigger::Manual))
+                ),
             ]
-            .spacing(6),
+            .spacing(9),
         )
         .width(Length::Fill)
-        .padding(10)
+        .padding(14)
         .style(theme::card_style);
 
         container(
             column![brand, nav, space::vertical(), bottom_card]
-                .spacing(12)
+                .spacing(16)
                 .height(Length::Fill),
         )
-        .width(Length::Fixed(220.0))
+        .width(Length::Fixed(232.0))
         .height(Length::Fill)
-        .padding([14, 12])
+        .padding([18, 14])
         .style(theme::sidebar_style)
         .into()
     }
@@ -1794,43 +1832,32 @@ impl App {
 
         let top_bar = container(
             row![
-                common::hw_chip(&hw.model),
-                common::hw_chip(format!(
-                    "{short_cpu} ({}C/{}T)",
-                    hw.physical_cores, hw.logical_processors
-                )),
-                common::hw_chip(format!("{:.1} GB RAM", hw.total_ram_gb)),
+                text(format!(
+                    "{}  •  {} ({}C/{}T)  •  {:.1} GB RAM",
+                    hw.model, short_cpu, hw.physical_cores, hw.logical_processors, hw.total_ram_gb
+                ))
+                .size(12.0)
+                .color(theme::TEXT_MUTED),
                 space::horizontal(),
-                button(text("? Panduan").size(11.5))
-                    .padding([5, 10])
-                    .style(theme::secondary_button)
+                button(text("Panduan").size(12.0))
+                    .padding([7, 13])
+                    .style(theme::phantom_ghost_link)
                     .on_press(Message::StartTour(0)),
-                button(text("Bersihkan RAM").size(11.5))
-                    .padding([5, 12])
-                    .style(theme::accent_button(theme::ACCENT_VOLT, theme::ACCENT_VOLT))
-                    .on_press_maybe(
-                        (!self.state.is_busy)
-                            .then_some(Message::RunMemoryClean(CleanTrigger::Manual))
-                    ),
-                container(
-                    row![
-                        container(text("").size(1))
-                            .width(Length::Fixed(7.0))
-                            .height(Length::Fixed(7.0))
-                            .style(theme::fill_bar_style(theme::ACCENT_GREEN)),
-                        text("LIVE").size(11).color(theme::ACCENT_GREEN),
-                    ]
-                    .spacing(6)
-                    .align_y(Alignment::Center),
-                )
-                .padding([4, 10])
-                .style(theme::live_pill_style),
+                row![
+                    container(text("").size(1))
+                        .width(Length::Fixed(7.0))
+                        .height(Length::Fixed(7.0))
+                        .style(theme::fill_bar_style(theme::ACCENT_PHANTOM)),
+                    text("LIVE").size(11.5).color(theme::ACCENT_PHANTOM),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
             ]
-            .spacing(8)
+            .spacing(16)
             .align_y(Alignment::Center),
         )
         .width(Length::Fill)
-        .padding([8, 20])
+        .padding([16, 32])
         .style(theme::topbar_style);
 
         let page_view = match self.state.active_page {
@@ -1846,7 +1873,7 @@ impl App {
         let page_scroll = scrollable(
             container(page_view)
                 .width(Length::Fill)
-                .padding([16, 22]),
+                .padding([8, 32]),
         )
         .height(Length::Fill)
         .style(theme::dark_scrollable);
@@ -1858,41 +1885,9 @@ impl App {
             Message::ClearLogs,
         );
 
-        let mut shell = column![top_bar].width(Length::Fill).height(Length::Fill);
-
-        if self.state.progress.visible {
-            let pb = container(
-                column![
-                    row![
-                        text(&self.state.progress.message)
-                            .size(12)
-                            .color(theme::TEXT_PRIMARY)
-                            .width(Length::Fill),
-                        common::tabular_text(
-                            format!("{}%", self.state.progress.percent),
-                            12.0,
-                            self.state.progress.accent,
-                        ),
-                    ]
-                    .align_y(Alignment::Center),
-                    common::progress_bar(
-                        self.state.progress.percent as f32 / 100.0,
-                        self.state.progress.accent,
-                        6.0,
-                    ),
-                ]
-                .spacing(6),
-            )
+        let shell = column![top_bar, page_scroll, logs_bar]
             .width(Length::Fill)
-            .padding([8, 22])
-            .style(theme::notice_style(
-                theme::PROGRESS_BG,
-                theme::PROGRESS_BORDER,
-            ));
-            shell = shell.push(pb);
-        }
-
-        shell = shell.push(page_scroll).push(logs_bar);
+            .height(Length::Fill);
         shell.into()
     }
 
@@ -1933,6 +1928,11 @@ impl App {
         // 6. Mirror the shared tracing ring into the Log Drawer (1s cadence)
         if self.last_log_sync.elapsed() >= Duration::from_secs(1) {
             self.sync_logs_from_ring();
+        }
+
+        // 7. Smooth 20fps progress ring & live telemetry odometer animation
+        if self.state.progress.visible {
+            self.tick_progress_animation();
         }
 
         if tasks.is_empty() {
@@ -2155,19 +2155,197 @@ impl App {
         Task::batch(tasks)
     }
 
-    fn begin_progress(&mut self, msg: impl Into<String>, accent: Color) {
-        self.state.is_busy = true;
-        self.state.progress = ProgressBanner {
-            visible: true,
-            percent: 12,
-            message: msg.into(),
-            accent,
-        };
+    fn snapshot_progress_baseline(&mut self) {
+        let snap = &self.state.telemetry;
+        let p = &mut self.state.progress;
+        p.start_ram_gb = snap.memory.used_gb();
+        p.start_ram_pct = snap.memory.load_percent;
+        p.display_ram_gb = snap.memory.used_gb();
+        p.display_ram_pct = snap.memory.load_percent as f32;
+        p.display_cpu_load = snap.load_percent as f32;
+        p.display_ghz = snap.current_ghz() as f32;
+        p.display_temp_c = snap.temp_celsius.map(|t| t as f32);
+        p.display_watts = snap.power_draw_watts as f32;
     }
 
-    /// Shows a result banner for a standalone action that does not own `is_busy`.
+    fn push_real_step(&mut self, label: impl Into<String>, status: impl Into<String>, is_error: bool) {
+        let lbl = label.into().trim().to_string();
+        if lbl.is_empty() {
+            return;
+        }
+        if self.state.progress.real_steps.iter().any(|s| s.label == lbl) {
+            return;
+        }
+        self.state.progress.real_steps.push(OverlayStep {
+            label: lbl,
+            status: status.into(),
+            is_error,
+        });
+    }
+
+    fn start_overlay_curtain(&mut self, msg: String, accent: Color) {
+        self.snapshot_progress_baseline();
+        let lower = msg.to_lowercase();
+        let metrics_kind = if lower.contains("pembersihan ram")
+            || lower.contains("optimasi instan")
+            || lower.contains("working set")
+            || lower.contains("standby")
+        {
+            OverlayMetricsKind::RamClean
+        } else if lower.contains("profil")
+            || lower.contains("cpu")
+            || lower.contains("throttlestop")
+            || lower.contains("ryzenadj")
+            || lower.contains("kalibrasi")
+            || lower.contains("auto-setup")
+            || lower.contains("mode ")
+        {
+            OverlayMetricsKind::PowerCpu
+        } else {
+            OverlayMetricsKind::None
+        };
+
+        let p = &mut self.state.progress;
+        p.visible = true;
+        p.phase = OverlayPhase::CurtainUp;
+        p.metrics_kind = metrics_kind;
+        p.curtain_t = 0.0;
+        p.check_t = 0.0;
+        p.percent = 10;
+        p.display_percent = 1.0;
+        p.finished = false;
+        p.anim_tick = 0;
+        p.phase_ticks = 0;
+        p.message = msg;
+        p.final_message = None;
+        p.real_steps.clear();
+        p.accent = accent;
+    }
+
+    fn tick_progress_animation(&mut self) {
+        let snap = &self.state.telemetry;
+        let p = &mut self.state.progress;
+        p.anim_tick = p.anim_tick.wrapping_add(1);
+
+        // Smoothly glide displayed telemetry toward live readings (satisfying 60fps odometer)
+        let alpha = 0.12_f64;
+        p.display_ram_gb += (snap.memory.used_gb() - p.display_ram_gb) * alpha;
+        p.display_ram_pct += (snap.memory.load_percent as f32 - p.display_ram_pct) * 0.12;
+        p.display_cpu_load += (snap.load_percent as f32 - p.display_cpu_load) * 0.12;
+        p.display_ghz += (snap.current_ghz() as f32 - p.display_ghz) * 0.12;
+        p.display_watts += (snap.power_draw_watts as f32 - p.display_watts) * 0.12;
+        if let Some(live_t) = snap.temp_celsius {
+            let target_t = live_t as f32;
+            p.display_temp_c = Some(match p.display_temp_c {
+                Some(cur) => cur + (target_t - cur) * 0.12,
+                None => target_t,
+            });
+        }
+
+        match p.phase {
+            OverlayPhase::Hidden => {
+                p.visible = false;
+            }
+            OverlayPhase::CurtainUp => {
+                // Solid #000000 rises smoothly bottom -> top (~380ms @ 60fps)
+                p.curtain_t = (p.curtain_t + 0.042).min(1.0);
+                if p.curtain_t >= 1.0 {
+                    p.phase = OverlayPhase::Running;
+                    p.phase_ticks = 0;
+                }
+            }
+            OverlayPhase::Running => {
+                // Failsafe: if no backend task is busy anymore, ensure `finished` is true
+                // so the overlay can never get stuck in an infinite loop.
+                if !self.state.is_busy {
+                    p.finished = true;
+                }
+
+                // Minimum 8.0s (500 ticks @ 16ms) organic staged progression:
+                // 1% -> 35% (pause) -> 66% (pause) -> 89% (pause) -> 100%
+                p.phase_ticks = p.phase_ticks.saturating_add(1);
+                let t = p.phase_ticks as f32;
+
+                let staged_target = if t < 112.0 {
+                    // Stage 1 (0.0s - 1.8s): smooth glide 1% -> 35%
+                    let u = (t / 112.0).clamp(0.0, 1.0);
+                    let eased = 1.0 - (1.0 - u).powi(3);
+                    1.0 + 34.0 * eased
+                } else if t < 148.0 {
+                    // Brief natural hold at 35% (~0.58s)
+                    35.0
+                } else if t < 260.0 {
+                    // Stage 2 (2.4s - 4.2s): smooth glide 35% -> 66%
+                    let u = ((t - 148.0) / 112.0).clamp(0.0, 1.0);
+                    let eased = 1.0 - (1.0 - u).powi(3);
+                    35.0 + 31.0 * eased
+                } else if t < 296.0 {
+                    // Brief natural hold at 66% (~0.58s)
+                    66.0
+                } else if t < 408.0 {
+                    // Stage 3 (4.7s - 6.5s): smooth glide 66% -> 89%
+                    let u = ((t - 296.0) / 112.0).clamp(0.0, 1.0);
+                    let eased = 1.0 - (1.0 - u).powi(3);
+                    66.0 + 23.0 * eased
+                } else if t < 440.0 {
+                    // Brief natural hold at 89% (~0.51s)
+                    89.0
+                } else if p.finished {
+                    // Stage 4 (7.0s - 8.0s): smooth glide 89% -> 100%
+                    let u = ((t - 440.0) / 60.0).clamp(0.0, 1.0);
+                    let eased = 1.0 - (1.0 - u).powi(2);
+                    89.0 + 11.0 * eased
+                } else {
+                    // If backend task genuinely takes > 8s, wait gracefully at 94% until done
+                    94.0
+                };
+
+                p.display_percent = staged_target.clamp(1.0, 100.0);
+
+                if p.finished && p.phase_ticks >= 500 && p.display_percent >= 99.8 {
+                    p.display_percent = 100.0;
+                    p.phase = OverlayPhase::Checkmark;
+                    p.check_t = 0.0;
+                    p.phase_ticks = 0;
+                }
+            }
+            OverlayPhase::Checkmark => {
+                // Draw checkmark smoothly (~300ms), then hold cleanly (~850ms) before dropping curtain
+                p.check_t = (p.check_t + 0.055).min(1.0);
+                p.phase_ticks = p.phase_ticks.saturating_add(1);
+                if p.phase_ticks >= 72 && !self.state.is_busy {
+                    p.phase = OverlayPhase::CurtainDown;
+                    p.curtain_t = 1.0;
+                    p.phase_ticks = 0;
+                }
+            }
+            OverlayPhase::CurtainDown => {
+                // Solid #000000 glides smoothly back down top -> bottom (~380ms @ 60fps)
+                p.curtain_t = (p.curtain_t - 0.042).max(0.0);
+                if p.curtain_t <= 0.0 {
+                    p.phase = OverlayPhase::Hidden;
+                    p.visible = false;
+                }
+            }
+        }
+    }
+
+    fn begin_progress(&mut self, msg: impl Into<String>, accent: Color) {
+        // Drain any stale progress messages from a previous task before starting.
+        while self.progress_rx.try_recv().is_ok() {}
+        self.state.is_busy = true;
+        self.start_overlay_curtain(msg.into(), accent);
+    }
+
+    /// Shows a result overlay for a standalone action that does not own `is_busy`.
     fn report_idle(&mut self, msg: impl Into<String>, ok: bool) -> Task<Message> {
-        let accent = if ok { theme::ACCENT_GREEN } else { theme::ACCENT_RED };
+        let accent = if ok { theme::ACCENT_PHANTOM } else { theme::ACCENT_RED };
+        if !self.state.progress.visible {
+            self.start_overlay_curtain(msg.into(), accent);
+            self.state.progress.finished = true;
+            self.state.progress.percent = 100;
+            return Task::none();
+        }
         self.finish_progress(msg, accent)
     }
 
@@ -2187,18 +2365,16 @@ impl App {
     }
 
     fn finish_progress(&mut self, msg: impl Into<String>, accent: Color) -> Task<Message> {
-        self.state.progress = ProgressBanner {
-            visible: true,
-            percent: 100,
-            message: msg.into(),
-            accent,
-        };
-        Task::perform(
-            async {
-                tokio::time::sleep(Duration::from_millis(1800)).await;
-            },
-            |_| Message::HideProgressIfIdle,
-        )
+        let final_msg = msg.into();
+        if !self.state.progress.visible {
+            self.start_overlay_curtain(final_msg.clone(), accent);
+        } else {
+            self.state.progress.accent = accent;
+        }
+        self.state.progress.final_message = Some(final_msg);
+        self.state.progress.percent = 100;
+        self.state.progress.finished = true;
+        Task::none()
     }
 
     fn persist_memory_form(&mut self) {

@@ -1,43 +1,54 @@
-//! Page 0: Dashboard — Pitwall Telemetry, 2D Oscilloscope, 4 Adaptive Mode Cards & Quick Optimize.
+//! Page 0: Dashboard — Ultra-Clean Phantom Obsidian Pitch-Black (#000000).
+//! Minimal containers, smooth glowing curves, editorial dividers, strict 3-color palette.
 
 use atunner_core::power::PowerProfile;
+use iced::font::Weight;
 use iced::widget::{button, column, container, mouse_area, row, space, text};
-use iced::{mouse, Alignment, Color, Element, Length};
+use iced::{mouse, Alignment, Color, Element, Font, Length};
 
 use crate::pages::common;
 use crate::state::{Message, UiState};
 use crate::theme;
 use crate::widgets::icons::{self, IconKind};
 
-pub fn view(state: &UiState) -> Element<'_, Message> {
-    let mut root = column![].spacing(12).width(Length::Fill);
+const FONT_BOLD: Font = Font {
+    weight: Weight::Bold,
+    ..Font::DEFAULT
+};
 
-    // 1. Update Banner (shown only when a newer GitHub Release exists)
+const FONT_MONO_BOLD: Font = Font {
+    weight: Weight::Bold,
+    ..Font::MONOSPACE
+};
+
+pub fn view(state: &UiState) -> Element<'_, Message> {
+    let mut root = column![].spacing(24).width(Length::Fill);
+
+    // 1. Update Banner (only when a newer GitHub Release exists)
     if let Some(ref up) = state.update_result {
         if up.update_available {
             let banner = container(
                 row![
                     text(format!(
-                        "Update Tersedia: v{} (Saat ini v{}) — Klik untuk membuka halaman rilis di GitHub.",
+                        "Update v{} tersedia (saat ini v{})",
                         up.latest_version, up.current_version
                     ))
-                    .size(12)
+                    .size(13.0)
+                    .font(FONT_BOLD)
                     .color(theme::TEXT_PRIMARY)
                     .width(Length::Fill),
-                    button(text("Download Update (GitHub)").size(11.5))
-                        .padding([6, 12])
-                        .style(theme::accent_button(theme::ACCENT_VOLT, theme::ACCENT_VOLT))
+                    button(text("Download").size(12.0).font(FONT_BOLD))
+                        .padding([9, 18])
+                        .style(theme::phantom_pill_primary_button)
                         .on_press(Message::OpenUpdateUrl(up.release_url.clone())),
                 ]
-                .spacing(12)
+                .spacing(16)
                 .align_y(Alignment::Center),
             )
             .width(Length::Fill)
-            .padding([9, 14])
-            .style(theme::notice_style(
-                theme::UPDATE_BANNER_BG,
-                theme::ACCENT_BLUE,
-            ));
+            .padding([14, 22])
+            .style(theme::phantom_card_active_style);
+
             root = root.push(
                 mouse_area(banner)
                     .on_press(Message::OpenUpdateUrl(up.release_url.clone()))
@@ -46,189 +57,411 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
         }
     }
 
-    // 2. Dashboard Header + 1-Click Auto-Setup Aman
-    let header = row![
-        column![
-            text("Pitwall Telemetry & Preset")
-                .size(19)
-                .color(theme::TEXT_PRIMARY),
-            text(format!(
-                "Platform: {}  •  Kontrol daya & memori real-time",
-                state.hardware.platform_class
-            ))
-            .size(11.8)
-            .color(theme::TEXT_SECONDARY),
-        ]
-        .spacing(2)
-        .width(Length::Fill),
-        button(text("Auto-Setup Aman (1-Klik Pemula)").size(11.5))
-            .padding([7, 13])
-            .style(theme::outline_button(theme::ACCENT_GREEN))
-            .on_press_maybe((!state.is_busy).then_some(Message::RunSafeAutoSetup)),
-    ]
-    .spacing(12)
-    .align_y(Alignment::Center);
-    root = root.push(header);
+    // 2. Borderless Phantom Portfolio Hero (floating directly on #000000)
+    root = root.push(build_hero_header(state));
 
-    // 3. Hero Split: Oscilloscope (Left 165) | 3 Stacked Telemetry Readouts (Right 100)
-    let hero = row![
-        container(build_oscilloscope_card(state)).width(Length::FillPortion(165)),
-        container(build_right_metrics(state)).width(Length::FillPortion(100)),
-    ]
-    .spacing(10)
-    .width(Length::Fill);
-    root = root.push(hero);
+    // 3. Single Sleek Full-Width Smooth Oscilloscope Surface
+    root = root.push(build_oscilloscope_surface(state));
 
-    // 4. 2x2 Mode Preset Matrix
-    root = root.push(
-        text("Mode Performa & Perbandingan CPU")
-            .size(13.5)
-            .color(theme::TEXT_PRIMARY),
-    );
+    // 4. Borderless 4-Column Editorial Live Metrics Strip with subtle hairlines
+    root = root.push(build_metrics_strip(state));
 
-    let row1 = row![
-        mode_card(state, PowerProfile::BatteryEco),
-        mode_card(state, PowerProfile::BalancedDaily),
-    ]
-    .spacing(12)
-    .width(Length::Fill);
-
-    let row2 = row![
-        mode_card(state, PowerProfile::PerformanceGaming),
-        mode_card(state, PowerProfile::OverclockSustained),
-    ]
-    .spacing(12)
-    .width(Length::Fill);
-
-    root = root.push(column![row1, row2].spacing(12).width(Length::Fill));
-
-    // 5. AC <-> DC Auto-Switch Toggle Card
-    let ac_dc_card = container(common::toggle_row(
-        "Otomatis Hemat Baterai Saat Charger Dicabut (AC <-> DC)",
-        "Menjaga keawetan baterai: otomatis beralih ke Hemat Baterai ketika charger dicabut, dan kembali ke mode kerja saat charger dicolok lagi.",
-        state.settings.auto_switch_on_battery,
-        Message::ToggleAutoSwitchBattery,
-        true,
-    ))
-    .width(Length::Fill)
-    .padding([12, 18])
-    .style(theme::card_style);
-    root = root.push(ac_dc_card);
-
-    // 6. Quick 1-Click Optimize Strip
-    let quick_card = container(
+    // 5. Mode Performa — 4 Ultra-Plump Phantom Tiles in 1 Row
+    let preset_section = column![
         row![
-            column![
-                text("Optimasi Instan 1-Klik")
-                    .size(14)
-                    .color(theme::TEXT_PRIMARY),
-                text(
-                    "Langsung bersihkan tumpukan cache RAM dan aktifkan Mode Harian Seimbang dengan satu klik."
-                )
-                .size(12)
-                .color(theme::TEXT_SECONDARY),
-            ]
-            .spacing(3)
-            .width(Length::Fill),
-            button(text("Optimasi Cepat Sekarang").size(12))
-                .padding([10, 18])
-                .style(theme::accent_button(theme::ACCENT_RED, theme::ACCENT_RED))
-                .on_press_maybe((!state.is_busy).then_some(Message::RunQuickOptimize)),
+            text("Mode Performa")
+                .size(16.5)
+                .font(FONT_BOLD)
+                .color(theme::TEXT_PRIMARY),
+            space::horizontal(),
+            text(compare_label(state))
+                .size(11.5)
+                .color(theme::TEXT_MUTED),
+        ]
+        .align_y(Alignment::Center),
+        row![
+            mode_tile(state, PowerProfile::BatteryEco),
+            mode_tile(state, PowerProfile::BalancedDaily),
+            mode_tile(state, PowerProfile::PerformanceGaming),
+            mode_tile(state, PowerProfile::OverclockSustained),
         ]
         .spacing(16)
-        .align_y(Alignment::Center),
-    )
-    .width(Length::Fill)
-    .padding([14, 18])
-    .style(theme::card_style);
-    root = root.push(quick_card);
+        .width(Length::Fill),
+    ]
+    .spacing(14)
+    .width(Length::Fill);
+    root = root.push(preset_section);
 
     root.into()
 }
 
-fn build_oscilloscope_card(state: &UiState) -> Element<'_, Message> {
+fn build_hero_header(state: &UiState) -> Element<'_, Message> {
     let snap = &state.telemetry;
-    let temp_txt = snap
+    let active_mode = state
+        .live_power
+        .as_ref()
+        .map(|p| p.detected_mode_label.as_str())
+        .unwrap_or("Mendeteksi mode...");
+
+    let left = column![
+        row![
+            text(format!("{:.2} GHz", snap.current_ghz()))
+                .size(48.0)
+                .font(FONT_MONO_BOLD)
+                .color(theme::TEXT_PRIMARY),
+            column![
+                row![
+                    container(
+                        text(format!("{:.0}% LOAD", snap.load_percent))
+                            .size(11.5)
+                            .font(FONT_BOLD)
+                            .color(theme::ACCENT_PHANTOM),
+                    )
+                    .padding([5, 12])
+                    .style(theme::phantom_accent_pill_style),
+                    row![
+                        container(text("").size(1))
+                            .width(Length::Fixed(6.0))
+                            .height(Length::Fixed(6.0))
+                            .style(theme::fill_bar_style(theme::ACCENT_PHANTOM)),
+                        text(active_mode)
+                            .size(12.5)
+                            .font(FONT_BOLD)
+                            .color(theme::TEXT_PRIMARY),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                ]
+                .spacing(12)
+                .align_y(Alignment::Center),
+                text(&state.hardware.platform_class)
+                    .size(12.0)
+                    .color(theme::TEXT_MUTED),
+            ]
+            .spacing(5),
+        ]
+        .spacing(18)
+        .align_y(Alignment::Center),
+    ]
+    .width(Length::Fill);
+
+    let actions = row![
+        button(
+            row![
+                icons::icon(IconKind::Balance, theme::TEXT_PRIMARY, 15.0),
+                text("Auto-Setup").size(13.0).font(FONT_BOLD),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .padding([13, 22])
+        .style(theme::phantom_pill_secondary_button)
+        .on_press_maybe((!state.is_busy).then_some(Message::RunSafeAutoSetup)),
+        button(
+            row![
+                icons::icon(IconKind::Spark, theme::TEXT_ON_ACCENT, 15.0),
+                text("Optimasi Cepat").size(13.0).font(FONT_BOLD),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .padding([13, 26])
+        .style(theme::phantom_pill_primary_button)
+        .on_press_maybe((!state.is_busy).then_some(Message::RunQuickOptimize)),
+    ]
+    .spacing(12)
+    .align_y(Alignment::Center);
+
+    row![left, actions]
+        .spacing(20)
+        .align_y(Alignment::Center)
+        .width(Length::Fill)
+        .into()
+}
+
+fn build_oscilloscope_surface(state: &UiState) -> Element<'_, Message> {
+    let legend = row![
+        legend_dot(theme::ACCENT_PHANTOM, "CPU Load %".into()),
+        legend_dot(
+            theme::TEXT_PRIMARY,
+            format!("Clock (0–{:.1} GHz)", state.oscilloscope.max_ghz()),
+        ),
+        legend_dot(theme::TEXT_SECONDARY, "Suhu °C".into()),
+    ]
+    .spacing(18)
+    .align_y(Alignment::Center);
+
+    container(
+        column![state.oscilloscope.view(), legend]
+            .spacing(12)
+            .width(Length::Fill),
+    )
+    .width(Length::Fill)
+    .padding([20, 24])
+    .style(theme::phantom_surface_style)
+    .into()
+}
+
+fn build_metrics_strip(state: &UiState) -> Element<'_, Message> {
+    let snap = &state.telemetry;
+    let mem = &snap.memory;
+
+    let temp_val = snap
         .temp_celsius
-        .map(|t| format!("{t:.1}°C"))
+        .map(|t| format!("{t:.0}°C"))
         .unwrap_or_else(|| "--°C".into());
-    let src_txt = if !snap.has_battery {
-        "AC (tanpa baterai)".to_string()
-    } else if snap.is_on_ac {
-        format!("AC ({}%)", snap.battery_percent)
-    } else {
-        format!("Baterai ({}%)", snap.battery_percent)
+    let temp_sub = match snap.temp_celsius {
+        Some(t) if t >= 85.0 => "Tinggi — jaga sirkulasi",
+        Some(t) if t >= 70.0 => "Hangat normal",
+        Some(_) => "Suhu optimal",
+        None => "Sensor tidak tersedia",
     };
 
-    let live_line = format!(
-        "Frekuensi: {:.2} GHz  •  Load: {:.0}%  •  Suhu: {}  •  Daya: {:.1}W ({})  •  {}",
-        snap.current_ghz(),
-        snap.load_percent,
-        temp_txt,
-        snap.power_draw_watts,
-        snap.power_draw_source.label(),
-        src_txt
+    let power_src = if !snap.has_battery {
+        "AC (Desktop)".to_string()
+    } else if snap.is_on_ac {
+        format!("AC • Baterai {}%", snap.battery_percent)
+    } else {
+        format!("Baterai • {}%", snap.battery_percent)
+    };
+
+    let auto_on = state.memory_form.auto_clean_enabled;
+    let auto_val = if auto_on { "Aktif" } else { "Nonaktif" };
+    let auto_sub = if auto_on {
+        format!(
+            ">= {}% tiap {} mnt",
+            state.settings.auto_clean_threshold_percent,
+            state.settings.auto_clean_interval_minutes
+        )
+    } else {
+        "Pembersihan manual".into()
+    };
+
+    // Column 1: RAM with sleek pill bar
+    let ram_col = column![
+        row![
+            text("MEMORI RAM")
+                .size(10.5)
+                .font(FONT_BOLD)
+                .color(theme::TEXT_MUTED),
+            space::horizontal(),
+            text(format!("{}%", mem.load_percent))
+                .size(12.0)
+                .font(FONT_MONO_BOLD)
+                .color(theme::ACCENT_PHANTOM),
+        ]
+        .align_y(Alignment::Center),
+        row![
+            text(format!("{:.1}", mem.used_gb()))
+                .size(28.0)
+                .font(FONT_MONO_BOLD)
+                .color(theme::TEXT_PRIMARY),
+            text(format!("/ {:.1} GB", mem.total_gb()))
+                .size(13.0)
+                .font(Font::MONOSPACE)
+                .color(theme::TEXT_MUTED),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center),
+        common::progress_bar(
+            mem.load_percent as f32 / 100.0,
+            theme::ACCENT_PHANTOM,
+            6.0,
+        ),
+    ]
+    .spacing(6)
+    .width(Length::FillPortion(13));
+
+    let temp_col = metric_column("SUHU CPU", temp_val, temp_sub.into(), theme::TEXT_PRIMARY);
+    let power_col = metric_column(
+        "DAYA SISTEM",
+        format!("{:.1} W", snap.power_draw_watts),
+        power_src,
+        theme::TEXT_PRIMARY,
+    );
+    let cleaner_col = metric_column(
+        "AUTO-CLEANER",
+        auto_val.into(),
+        auto_sub,
+        if auto_on {
+            theme::ACCENT_PHANTOM
+        } else {
+            theme::TEXT_SECONDARY
+        },
     );
 
-    let axis_top = row![
-        text("% Utilization").size(10.5).color(theme::TEXT_MUTED),
-        space::horizontal(),
-        text("100%").size(10.5).color(theme::TEXT_MUTED),
-    ];
+    row![
+        ram_col,
+        v_divider(),
+        temp_col,
+        v_divider(),
+        power_col,
+        v_divider(),
+        cleaner_col,
+    ]
+    .spacing(22)
+    .align_y(Alignment::Center)
+    .width(Length::Fill)
+    .into()
+}
 
-    let axis_bot = row![
-        text("60 samples").size(10.5).color(theme::TEXT_MUTED),
-        space::horizontal(),
-        text("0").size(10.5).color(theme::TEXT_MUTED),
-    ];
+fn v_divider<'a>() -> Element<'a, Message> {
+    container(text("").size(1))
+        .width(Length::Fixed(1.0))
+        .height(Length::Fixed(48.0))
+        .style(theme::vertical_divider_style)
+        .into()
+}
 
-    let compare_txt = if state.before_compare.is_empty() {
-        "Pilih preset untuk perbandingan Sebelum -> Sesudah".to_string()
+fn metric_column<'a>(
+    label: &'a str,
+    value: String,
+    subtitle: String,
+    value_color: Color,
+) -> Element<'a, Message> {
+    column![
+        text(label)
+            .size(10.5)
+            .font(FONT_BOLD)
+            .color(theme::TEXT_MUTED),
+        text(value)
+            .size(28.0)
+            .font(FONT_MONO_BOLD)
+            .color(value_color),
+        text(subtitle).size(12.0).color(theme::TEXT_SECONDARY),
+    ]
+    .spacing(4)
+    .width(Length::FillPortion(10))
+    .into()
+}
+
+fn mode_tile(state: &UiState, profile: PowerProfile) -> Element<'_, Message> {
+    let preset = state.effective_presets.get(&profile);
+    let (pl1, pl2, is_custom, win_epp) = preset
+        .map(|p| (p.pl1_watts, p.pl2_watts, p.is_custom_override, p.win_epp))
+        .unwrap_or((15, 25, false, 50));
+
+    let (icon_kind, title, short_desc, perf_ratio) = match profile {
+        PowerProfile::BatteryEco => (
+            IconKind::Battery,
+            "Hemat Baterai",
+            "Senyap & adem",
+            0.42f32,
+        ),
+        PowerProfile::BalancedDaily => (
+            IconKind::Balance,
+            "Harian Seimbang",
+            "Kerja & coding",
+            0.70,
+        ),
+        PowerProfile::PerformanceGaming => (
+            IconKind::Spark,
+            "Performa",
+            "Gaming & iGPU",
+            0.88,
+        ),
+        PowerProfile::OverclockSustained => (
+            IconKind::Bolt,
+            "Overclock",
+            "Boost penuh",
+            1.00,
+        ),
+    };
+
+    let is_active = state
+        .live_power
+        .as_ref()
+        .and_then(|p| p.matched_profile)
+        == Some(profile);
+
+    let icon_color = if is_active {
+        theme::ACCENT_PHANTOM
+    } else {
+        theme::TEXT_PRIMARY
+    };
+
+    let top_row = row![
+        icons::icon(icon_kind, icon_color, 21.0),
+        space::horizontal(),
+        button(text("Edit").size(11.5))
+            .padding([4, 9])
+            .style(theme::phantom_ghost_link)
+            .on_press(Message::OpenPresetEditor(profile)),
+    ]
+    .align_y(Alignment::Center);
+
+    let watt_line = if is_custom {
+        format!("Custom {pl1}W / {pl2}W • EPP {win_epp}")
+    } else {
+        format!("{pl1}W / {pl2}W • EPP {win_epp}")
+    };
+
+    let bar_color = if is_active {
+        theme::ACCENT_PHANTOM
+    } else {
+        theme::TEXT_SECONDARY
+    };
+
+    let btn_label = if is_active { "✓ Aktif" } else { "Terapkan" };
+
+    let apply_btn = button(
+        container(text(btn_label).size(13.0).font(FONT_BOLD))
+            .width(Length::Fill)
+            .center_x(Length::Fill),
+    )
+    .width(Length::Fill)
+    .padding([13, 14])
+    .style(if is_active {
+        theme::phantom_primary_button
+    } else {
+        theme::phantom_secondary_button
+    })
+    .on_press_maybe((!state.is_busy).then_some(Message::ApplyProfile(profile)));
+
+    let content = column![
+        top_row,
+        column![
+            text(title)
+                .size(16.5)
+                .font(FONT_BOLD)
+                .color(theme::TEXT_PRIMARY),
+            text(short_desc).size(12.0).color(theme::TEXT_SECONDARY),
+        ]
+        .spacing(3),
+        column![
+            common::tabular_text(watt_line, 11.2, theme::TEXT_MUTED),
+            common::progress_bar(perf_ratio, bar_color, 6.0),
+        ]
+        .spacing(7),
+        apply_btn,
+    ]
+    .spacing(15)
+    .width(Length::Fill);
+
+    let tile = container(content).width(Length::Fill).padding([20, 20]);
+    if is_active {
+        tile.style(theme::phantom_card_active_style).into()
+    } else {
+        tile.style(theme::phantom_surface_style).into()
+    }
+}
+
+fn compare_label(state: &UiState) -> String {
+    if state.before_compare.is_empty() {
+        String::new()
     } else {
         let cur_mode = state
             .live_power
             .as_ref()
             .map(|p| p.detected_mode_label.as_str())
-            .unwrap_or("Memeriksa...");
+            .unwrap_or("...");
         format!(
             "Sebelum: {}  ->  Sesudah: {} ({:.2} GHz)",
             state.before_compare,
             cur_mode,
-            snap.current_ghz()
+            state.telemetry.current_ghz()
         )
-    };
-
-    let legend = row![
-        legend_dot(theme::ACCENT_BLUE, "Load (%)".into()),
-        legend_dot(
-            theme::ACCENT_VOLT,
-            format!("Clock (0–{:.1}G)", state.oscilloscope.max_ghz()),
-        ),
-        legend_dot(theme::ACCENT_AMBER, "Suhu (0–100°C)".into()),
-        space::horizontal(),
-        common::tabular_text(compare_txt, 10.8, theme::TEXT_SECONDARY),
-    ]
-    .spacing(12)
-    .align_y(Alignment::Center);
-
-    container(
-        column![
-            text("CPU & Thermal Oscilloscope (GHz, Beban % & Suhu °C)")
-                .size(13)
-                .color(theme::TEXT_PRIMARY),
-            common::tabular_text(live_line, 11.2, theme::ACCENT_VOLT),
-            axis_top,
-            state.oscilloscope.view(),
-            axis_bot,
-            legend,
-        ]
-        .spacing(5)
-        .width(Length::Fill),
-    )
-    .width(Length::Fill)
-    .padding([12, 14])
-    .style(theme::card_style)
-    .into()
+    }
 }
 
 fn legend_dot<'a>(color: Color, label: String) -> Element<'a, Message> {
@@ -237,241 +470,9 @@ fn legend_dot<'a>(color: Color, label: String) -> Element<'a, Message> {
             .width(Length::Fixed(8.0))
             .height(Length::Fixed(8.0))
             .style(theme::fill_bar_style(color)),
-        text(label).size(10.8).color(theme::TEXT_MUTED),
+        text(label).size(11.5).color(theme::TEXT_SECONDARY),
     ]
-    .spacing(5)
+    .spacing(6)
     .align_y(Alignment::Center)
     .into()
-}
-
-fn build_right_metrics(state: &UiState) -> Element<'_, Message> {
-    let mem = &state.telemetry.memory;
-    let ram_color = theme::ram_status_color(mem.load_percent);
-
-    let ram_card = container(
-        column![
-            text("Kondisi RAM").size(11.5).color(theme::TEXT_SECONDARY),
-            common::tabular_text(
-                format!("{:.1} / {:.1} GB", mem.used_gb(), mem.total_gb()),
-                15.0,
-                ram_color,
-            ),
-            text(format!(
-                "{}% terpakai • {:.1} GB bebas",
-                mem.load_percent,
-                mem.available_gb()
-            ))
-            .size(10.8)
-            .color(theme::TEXT_SECONDARY),
-            common::progress_bar(mem.load_percent as f32 / 100.0, ram_color, 5.0),
-        ]
-        .spacing(4),
-    )
-    .width(Length::Fill)
-    .padding([9, 12])
-    .style(theme::card_style);
-
-    let (power_title, power_sub, power_color) = match &state.live_power {
-        Some(lp) => {
-            let accent = match lp.matched_profile {
-                Some(PowerProfile::BatteryEco) => theme::ACCENT_GREEN,
-                Some(PowerProfile::PerformanceGaming) => theme::ACCENT_AMBER,
-                Some(PowerProfile::OverclockSustained) => theme::ACCENT_RED,
-                _ => theme::ACCENT_BLUE,
-            };
-            (
-                lp.detected_mode_label.clone(),
-                lp.summary_detail(),
-                accent,
-            )
-        }
-        None => (
-            "Mendeteksi...".into(),
-            "Membaca pengaturan power...".into(),
-            theme::ACCENT_VOLT,
-        ),
-    };
-
-    let power_card = container(
-        column![
-            text("Power Plan Aktif")
-                .size(11.5)
-                .color(theme::TEXT_SECONDARY),
-            text(power_title).size(14).color(power_color),
-            text(power_sub).size(10.8).color(theme::TEXT_SECONDARY),
-        ]
-        .spacing(3),
-    )
-    .width(Length::Fill)
-    .padding([9, 12])
-    .style(theme::card_style);
-
-    let auto_on = state.memory_form.auto_clean_enabled;
-    let auto_sub = if auto_on {
-        format!(
-            ">= {}% tiap {} mnt • {}",
-            state.settings.auto_clean_threshold_percent,
-            state.settings.auto_clean_interval_minutes,
-            state.last_auto_clean_label
-        )
-    } else {
-        "Pembersihan manual saja".into()
-    };
-
-    let auto_card = container(
-        column![
-            text("Auto-Cleaner & Notif")
-                .size(11.5)
-                .color(theme::TEXT_SECONDARY),
-            text(if auto_on {
-                "Aktif (Background)"
-            } else {
-                "Nonaktif"
-            })
-            .size(14)
-            .color(if auto_on {
-                theme::ACCENT_GREEN
-            } else {
-                theme::TEXT_MUTED
-            }),
-            text(auto_sub).size(10.8).color(theme::TEXT_SECONDARY),
-        ]
-        .spacing(3),
-    )
-    .width(Length::Fill)
-    .padding([9, 12])
-    .style(theme::card_style);
-
-    column![ram_card, power_card, auto_card]
-        .spacing(8)
-        .width(Length::Fill)
-        .into()
-}
-
-fn mode_card(state: &UiState, profile: PowerProfile) -> Element<'_, Message> {
-    let preset = state.effective_presets.get(&profile);
-    let (pl1, pl2, is_custom, win_epp) = preset
-        .map(|p| (p.pl1_watts, p.pl2_watts, p.is_custom_override, p.win_epp))
-        .unwrap_or((15, 25, false, 50));
-
-    let (icon_kind, accent, tag_prefix, title, desc, btn_prefix, perf_ratio, eff_ratio) =
-        match profile {
-            PowerProfile::BatteryEco => (
-                IconKind::Battery,
-                theme::ACCENT_GREEN,
-                "Quiet ",
-                "Hemat Baterai (Quiet)",
-                format!("PL1 {pl1}W / PL2 {pl2}W • WinEPP {win_epp} • Kipas senyap & suhu adem."),
-                "Terapkan Hemat",
-                0.45f32,
-                0.95f32,
-            ),
-            PowerProfile::BalancedDaily => (
-                IconKind::Balance,
-                theme::ACCENT_BLUE,
-                "Sweet ",
-                "Harian Seimbang",
-                format!("PL1 {pl1}W / PL2 {pl2}W • WinEPP {win_epp} • Kerja, browsing & coding mulus."),
-                "Terapkan Seimbang",
-                0.72,
-                0.72,
-            ),
-            PowerProfile::PerformanceGaming => (
-                IconKind::Spark,
-                theme::ACCENT_AMBER,
-                "Turbo ",
-                "Performa / Gaming",
-                format!("PL1 {pl1}W / PL2 {pl2}W • WinEPP {win_epp} • iGPU Max & Active Cooling."),
-                "Terapkan Performa",
-                0.88,
-                0.40,
-            ),
-            PowerProfile::OverclockSustained => (
-                IconKind::Bolt,
-                theme::ACCENT_RED,
-                "OC ",
-                "Overclock Performa (Cooler Optimal)",
-                format!("PL1 {pl1}W / PL2 {pl2}W • Min/Max 100% • WinEPP {win_epp} & ASPM Off."),
-                "Aktifkan Overclock",
-                1.00,
-                0.20,
-            ),
-        };
-
-    let tag_text = format!(
-        "{}{}W/{}W",
-        if is_custom { "Custom " } else { tag_prefix },
-        pl1,
-        pl2
-    );
-
-    let is_active = state
-        .live_power
-        .as_ref()
-        .and_then(|p| p.matched_profile)
-        == Some(profile);
-
-    let top_row = row![
-        icons::icon(icon_kind, accent, 18.0),
-        space::horizontal(),
-        button(text("Edit").size(10.5).color(theme::TEXT_SECONDARY))
-            .padding([3, 9])
-            .style(theme::secondary_button)
-            .on_press(Message::OpenPresetEditor(profile)),
-        container(common::tabular_text(tag_text, 10.5, accent))
-            .padding([3, 8])
-            .style(theme::inset_box_style),
-    ]
-    .spacing(6)
-    .align_y(Alignment::Center);
-
-    let measured = match state.measured_profile_ghz.get(&profile) {
-        Some((ghz, load)) => format!("Terukur saat aktif: {ghz:.2} GHz ({load:.0}% load)"),
-        None => "Terukur di sesi ini: belum diuji".into(),
-    };
-
-    let mini_perf = row![
-        text("Target Clock / Boost")
-            .size(10.5)
-            .color(theme::TEXT_MUTED)
-            .width(Length::Fixed(134.0)),
-        common::progress_bar(perf_ratio, accent, 5.0),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center);
-
-    let mini_eff = row![
-        text("Efisiensi Baterai / Suhu")
-            .size(10.5)
-            .color(theme::TEXT_MUTED)
-            .width(Length::Fixed(134.0)),
-        common::progress_bar(eff_ratio, theme::ACCENT_GREEN, 5.0),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center);
-
-    let apply_btn = button(text(format!("{btn_prefix} ({pl1}W/{pl2}W)")).size(12))
-        .width(Length::Fill)
-        .padding([7, 12])
-        .style(theme::accent_button(accent, accent))
-        .on_press_maybe((!state.is_busy).then_some(Message::ApplyProfile(profile)));
-
-    let content = column![
-        top_row,
-        text(title).size(13.5).color(theme::TEXT_PRIMARY),
-        text(desc).size(11.2).color(theme::TEXT_SECONDARY),
-        mini_perf,
-        mini_eff,
-        common::tabular_text(measured, 10.8, theme::TEXT_MUTED),
-        apply_btn,
-    ]
-    .spacing(6)
-    .width(Length::Fill);
-
-    let card = container(content).width(Length::Fill).padding([12, 14]);
-    if is_active {
-        card.style(theme::card_highlighted_style(accent)).into()
-    } else {
-        card.style(theme::card_style).into()
-    }
 }
