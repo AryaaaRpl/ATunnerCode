@@ -1969,50 +1969,48 @@ impl App {
             .update_tooltip(mode_label, snap.current_ghz(), snap.memory.load_percent);
 
         // AC <-> DC Auto-Switch
-        if let Some(prev_ac) = self.state.prev_is_on_ac {
-            if prev_ac != snap.is_on_ac
-                && self.state.settings.auto_switch_on_battery
-                && !self.state.is_busy
-            {
-                if !snap.is_on_ac {
-                    self.log("Charger dicabut -> otomatis beralih ke Hemat Baterai.");
-                    tasks.push(self.update(Message::ApplyProfile(PowerProfile::BatteryEco)));
+        let ac_changed = self
+            .state
+            .prev_is_on_ac
+            .is_some_and(|prev| prev != snap.is_on_ac);
+        // Capture deferral BEFORE dispatching `ApplyProfile`, because `ApplyProfile` sets
+        // `self.state.is_busy = true` synchronously. Checking `is_busy` afterward would
+        // leave `prev_is_on_ac` stale and re-trigger the switch & toast on every tick.
+        let ac_switch_deferred = ac_changed
+            && self.state.settings.auto_switch_on_battery
+            && self.state.is_busy;
+        if ac_changed && self.state.settings.auto_switch_on_battery && !self.state.is_busy {
+            if !snap.is_on_ac {
+                self.log("Charger dicabut -> otomatis beralih ke Hemat Baterai.");
+                tasks.push(self.update(Message::ApplyProfile(PowerProfile::BatteryEco)));
+                if self.state.memory_form.use_toast {
+                    tasks.push(self.show_toast(
+                        "ATunnerCode • Charger Dicabut",
+                        "Otomatis beralih ke Hemat Baterai",
+                        "Menjaga suhu & umur sel baterai.",
+                        theme::ACCENT_GREEN,
+                    ));
+                }
+            } else {
+                let ac_prof = PowerProfile::parse_loose(&self.state.settings.last_ac_profile);
+                if ac_prof != PowerProfile::BatteryEco {
+                    self.log(format!(
+                        "Charger terhubung -> kembali ke mode AC: {}",
+                        ac_prof.display_label()
+                    ));
+                    tasks.push(self.update(Message::ApplyProfile(ac_prof)));
                     if self.state.memory_form.use_toast {
                         tasks.push(self.show_toast(
-                            "ATunnerCode • Charger Dicabut",
-                            "Otomatis beralih ke Hemat Baterai",
-                            "Menjaga suhu & umur sel baterai.",
-                            theme::ACCENT_GREEN,
+                            "ATunnerCode • Charger Terhubung",
+                            &format!("Kembali ke mode {}", ac_prof.display_label()),
+                            "Daya AC aktif.",
+                            theme::ACCENT_BLUE,
                         ));
-                    }
-                } else {
-                    let ac_prof = PowerProfile::parse_loose(&self.state.settings.last_ac_profile);
-                    if ac_prof != PowerProfile::BatteryEco {
-                        self.log(format!(
-                            "Charger terhubung -> kembali ke mode AC: {}",
-                            ac_prof.display_label()
-                        ));
-                        tasks.push(self.update(Message::ApplyProfile(ac_prof)));
-                        if self.state.memory_form.use_toast {
-                            tasks.push(self.show_toast(
-                                "ATunnerCode • Charger Terhubung",
-                                &format!("Kembali ke mode {}", ac_prof.display_label()),
-                                "Daya AC aktif.",
-                                theme::ACCENT_BLUE,
-                            ));
-                        }
                     }
                 }
             }
         }
-        // A pending AC/DC switch is retried on the next tick while another task owns `is_busy`.
-        let ac_switch_pending = self
-            .state
-            .prev_is_on_ac
-            .is_some_and(|prev| prev != snap.is_on_ac)
-            && self.state.settings.auto_switch_on_battery
-            && self.state.is_busy;
-        if !ac_switch_pending {
+        if !ac_switch_deferred {
             self.state.prev_is_on_ac = Some(snap.is_on_ac);
         }
 
