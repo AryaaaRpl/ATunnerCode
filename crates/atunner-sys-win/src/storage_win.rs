@@ -16,7 +16,7 @@ use windows::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_REPARSE_POINT, FIND_FIRST_EX_LARGE_FETCH, WIN32_FIND_DATAW,
 };
 use windows::Win32::UI::Shell::{
-    SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE,
+    SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_SILENT, FO_DELETE,
     SHFILEOPSTRUCTW,
 };
 
@@ -150,7 +150,8 @@ pub fn list_fixed_drives() -> Vec<DriveInfo> {
 }
 
 /// Safely moves a file or folder to the Windows Recycle Bin (`FO_DELETE` + `FOF_ALLOWUNDO`).
-/// Refuses root drives and critical OS directories to prevent catastrophic deletion.
+/// Refuses root drives, `%SystemRoot%` (and all subdirectories), boot/recovery folders, and
+/// critical top-level OS directories to prevent catastrophic deletion.
 pub fn move_to_recycle_bin(target_path: &str) -> Result<()> {
     let trimmed = target_path.trim().trim_end_matches(['\\', '/']);
     if trimmed.is_empty() || trimmed.len() <= 3 {
@@ -158,24 +159,33 @@ pub fn move_to_recycle_bin(target_path: &str) -> Result<()> {
             "Drive root tidak boleh dihapus.".into(),
         ));
     }
-    let lower = trimmed.to_ascii_lowercase();
-    let protected = [
-        r"c:\windows",
-        r"c:\program files",
-        r"c:\program files (x86)",
-        r"c:\users",
-        r"c:\programdata",
-    ];
-    if protected.iter().any(|&p| lower == p) {
+    if trimmed.contains('"') || trimmed.chars().any(char::is_control) {
+        return Err(AppError::Validation(
+            "Path mengandung karakter tidak valid.".into(),
+        ));
+    }
+
+    let path = Path::new(trimmed);
+    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let norm = normalize_win_path_lower(&canonical);
+
+    if norm.len() <= 3 || !path.exists() {
+        if norm.len() <= 3 {
+            return Err(AppError::Validation(
+                "Drive root tidak boleh dihapus.".into(),
+            ));
+        }
+        return Err(AppError::Validation("File atau folder tidak ditemukan.".into()));
+    }
+
+    if is_protected_delete_path(&norm) {
         return Err(AppError::Validation(format!(
             "Folder sistem kritis '{trimmed}' dilindungi dan tidak dapat dihapus."
         )));
     }
-    if !Path::new(trimmed).exists() {
-        return Err(AppError::Validation("File atau folder tidak ditemukan.".into()));
-    }
 
-    // SHFileOperationW requires double-null-terminated UTF-16 path string
+    // SHFileOperationW requires double-null-terminated UTF-16 path string.
+    // Omit FOF_NOERRORUI so Windows can warn if a file exceeds Recycle Bin size.
     let mut wide: Vec<u16> = trimmed.encode_utf16().collect();
     wide.push(0);
     wide.push(0);
@@ -183,7 +193,7 @@ pub fn move_to_recycle_bin(target_path: &str) -> Result<()> {
     let mut op = SHFILEOPSTRUCTW {
         wFunc: FO_DELETE,
         pFrom: PCWSTR(wide.as_ptr()),
-        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT).0 as u16,
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT).0 as u16,
         ..Default::default()
     };
     let rc = unsafe { SHFileOperationW(&mut op) };
@@ -194,6 +204,64 @@ pub fn move_to_recycle_bin(target_path: &str) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+fn normalize_win_path_lower(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+    stripped
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_ascii_lowercase()
+}
+
+fn is_under_dir(path_lower: &str, dir_lower: &str) -> bool {
+    if dir_lower.is_empty() {
+        return false;
+    }
+    path_lower == dir_lower
+        || path_lower
+            .strip_prefix(dir_lower)
+            .is_some_and(|rest| rest.starts_with('\\'))
+}
+
+fn is_protected_delete_path(norm_lower: &str) -> bool {
+    let win_dir = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    let win_lower = normalize_win_path_lower(&win_dir);
+    if is_under_dir(norm_lower, &win_lower) {
+        return true;
+    }
+
+    let sys_drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_string());
+    let sys_drive_lower = sys_drive.trim_end_matches('\\').to_ascii_lowercase();
+    for rel in [
+        r"\boot",
+        r"\recovery",
+        r"\efi",
+        r"\system volume information",
+        r"\$recycle.bin",
+    ] {
+        let protected_sub = format!("{sys_drive_lower}{rel}");
+        if is_under_dir(norm_lower, &protected_sub) {
+            return true;
+        }
+    }
+
+    // Refuse deleting top-level OS / user roots outright (subfolders like Downloads stay allowed).
+    let mut exact_protected = vec![
+        format!(r"{sys_drive_lower}\program files"),
+        format!(r"{sys_drive_lower}\program files (x86)"),
+        format!(r"{sys_drive_lower}\users"),
+        format!(r"{sys_drive_lower}\programdata"),
+    ];
+    for var in ["ProgramFiles", "ProgramFiles(x86)", "ProgramData", "USERPROFILE"] {
+        if let Some(val) = std::env::var_os(var) {
+            exact_protected.push(normalize_win_path_lower(Path::new(&val)));
+        }
+    }
+    exact_protected.iter().any(|p| norm_lower == p)
 }
 
 struct WorkerAcc {
@@ -577,6 +645,9 @@ mod tests {
     fn refuses_deleting_critical_windows_paths() {
         assert!(move_to_recycle_bin(r"C:\").is_err());
         assert!(move_to_recycle_bin(r"C:\Windows").is_err());
+        assert!(move_to_recycle_bin(r"C:\Windows\System32").is_err());
+        assert!(move_to_recycle_bin(r"\\?\C:\Windows\System32").is_err());
         assert!(move_to_recycle_bin(r"C:\Program Files").is_err());
+        assert!(move_to_recycle_bin(r#"C:\bad\"path"#).is_err());
     }
 }

@@ -143,7 +143,7 @@ impl Default for AppSettings {
             last_sync_mmio: true,
             last_clamp_pl: false,
             thermal_ceiling_watts: 0,
-            battery_care_alert_enabled: true,
+            battery_care_alert_enabled: false,
             battery_care_start_pct: 25,
             battery_care_stop_pct: 80,
             screen_time_enabled: true,

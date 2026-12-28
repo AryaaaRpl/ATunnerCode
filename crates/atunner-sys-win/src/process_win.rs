@@ -42,9 +42,24 @@ const PROTECTED_STEMS: &[&str] = &[
     "wininit",
     "services",
     "lsass",
+    "lsaiso",
     "winlogon",
     "fontdrvhost",
     "memory compression",
+    "dwm",
+    "svchost",
+    "sihost",
+    "ctfmon",
+    "audiodg",
+    "spoolsv",
+    "conhost",
+    "wudfhost",
+    "dllhost",
+    "taskhostw",
+    "searchindexer",
+    "securityhealthservice",
+    "msmpeng",
+    "dashost",
 ];
 
 struct HandleGuard(HANDLE);
@@ -323,6 +338,20 @@ pub fn set_efficiency_mode_pids(pids: &[u32], enable: bool) -> Result<usize> {
         if pid == 0 || pid == 4 || pid == self_pid {
             continue;
         }
+        if let Ok(q_handle) =
+            unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }
+        {
+            let _q_guard = HandleGuard(q_handle);
+            if let Some((name, _)) = query_process_info(q_handle, pid) {
+                let lower = name.to_ascii_lowercase();
+                if lower == "explorer" || PROTECTED_STEMS.iter().any(|&p| p == lower) {
+                    last_err = Some(format!(
+                        "Proses sistem kritis '{name}' dilindungi dari Efficiency Mode."
+                    ));
+                    continue;
+                }
+            }
+        }
         match unsafe { OpenProcess(PROCESS_SET_INFORMATION, false, pid) } {
             Ok(handle) => {
                 let _guard = HandleGuard(handle);
@@ -427,7 +456,11 @@ fn split_command(input: &str) -> (String, Option<String>) {
 /// Opens Windows File Explorer directly inside the given folder path.
 pub fn open_folder(folder_path: &str) -> Result<()> {
     let trimmed = folder_path.trim();
-    if trimmed.is_empty() || !std::path::Path::new(trimmed).is_dir() {
+    if trimmed.is_empty()
+        || trimmed.contains('"')
+        || trimmed.chars().any(char::is_control)
+        || !std::path::Path::new(trimmed).is_dir()
+    {
         return Err(AppError::Validation(
             "Folder aplikasi tidak ditemukan di penyimpanan.".into(),
         ));
@@ -456,7 +489,11 @@ pub fn open_folder(folder_path: &str) -> Result<()> {
 /// Opens Windows File Explorer and highlights the target executable (`Go to file`).
 pub fn open_file_location(exe_path: &str) -> Result<()> {
     let trimmed = exe_path.trim();
-    if trimmed.is_empty() || !std::path::Path::new(trimmed).exists() {
+    if trimmed.is_empty()
+        || trimmed.contains('"')
+        || trimmed.chars().any(char::is_control)
+        || !std::path::Path::new(trimmed).exists()
+    {
         return Err(AppError::Validation(
             "Lokasi file executable tidak tersedia.".into(),
         ));
@@ -630,5 +667,11 @@ mod tests {
         assert!(terminate_pids(&[0]).is_err());
         assert!(terminate_pids(&[4]).is_err());
         assert!(terminate_pids(&[std::process::id()]).is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_path_quotes_in_explorer_helpers() {
+        assert!(open_file_location(r#"C:\Windows\notepad.exe" /c calc"#).is_err());
+        assert!(open_folder(r#"C:\Windows""#).is_err());
     }
 }

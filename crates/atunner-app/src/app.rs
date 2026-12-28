@@ -542,6 +542,7 @@ impl App {
             }
 
             Message::BatteryThresholdLoaded(res) => {
+                self.state.battery_form.loaded = true;
                 if let Ok(status) = res {
                     // Only OEM hardware (ThinkPad etc.) owns these values; on other machines the
                     // saved Battery Care alert settings stay authoritative.
@@ -2721,42 +2722,53 @@ impl App {
             self.state.prev_is_on_ac = Some(snap.is_on_ac);
         }
 
-        // Smart Battery Care Alert (max 1x per 10 minutes). Desktops without a battery and
-        // machines whose hardware threshold is active never get these alerts.
-        let hw_threshold_active = self.state.battery_form.status.hardware_supported
-            && self.state.battery_form.status.threshold_enabled;
-        if self.state.settings.battery_care_alert_enabled
+        // Smart Battery Care Alert — only runs after hardware detection completes and only on
+        // machines with real OEM Charge Threshold support. Alerts fire once per plug/charge cycle
+        // (with 5% hysteresis) instead of repeating every 10 minutes.
+        let stop_pct = self.state.settings.battery_care_stop_pct;
+        let start_pct = self.state.settings.battery_care_start_pct;
+        if !snap.is_on_ac || snap.battery_percent < stop_pct.saturating_sub(5) {
+            self.state.battery_form.high_alert_sent = false;
+        }
+        if snap.is_on_ac || snap.battery_percent > start_pct.saturating_add(5) {
+            self.state.battery_form.low_alert_sent = false;
+        }
+
+        let hw_supported = self.state.battery_form.status.hardware_supported;
+        let hw_threshold_active = hw_supported && self.state.battery_form.status.threshold_enabled;
+        if self.state.battery_form.loaded
+            && hw_supported
+            && self.state.settings.battery_care_alert_enabled
             && snap.has_battery
             && snap.battery_percent > 0
             && snap.battery_percent <= 100
+            && self.state.memory_form.use_toast
         {
-            let due = self
-                .state
-                .last_battery_alert_instant
-                .is_none_or(|t| t.elapsed() >= Duration::from_secs(600));
-            if due && self.state.memory_form.use_toast {
-                if snap.is_on_ac
-                    && !hw_threshold_active
-                    && snap.battery_percent >= self.state.settings.battery_care_stop_pct
-                {
-                    self.state.last_battery_alert_instant = Some(Instant::now());
-                    tasks.push(self.show_toast(
-                        "ATunnerCode",
-                        &format!("Baterai mencapai {}%", snap.battery_percent),
-                        "",
-                        theme::ACCENT_PHANTOM,
-                    ));
-                } else if !snap.is_on_ac
-                    && snap.battery_percent <= self.state.settings.battery_care_start_pct
-                {
-                    self.state.last_battery_alert_instant = Some(Instant::now());
-                    tasks.push(self.show_toast(
-                        "ATunnerCode",
-                        &format!("Baterai tersisa {}%", snap.battery_percent),
-                        "",
-                        theme::ACCENT_PHANTOM,
-                    ));
-                }
+            if snap.is_on_ac
+                && !hw_threshold_active
+                && snap.battery_percent >= stop_pct
+                && !self.state.battery_form.high_alert_sent
+            {
+                self.state.battery_form.high_alert_sent = true;
+                self.state.last_battery_alert_instant = Some(Instant::now());
+                tasks.push(self.show_toast(
+                    "ATunnerCode",
+                    &format!("Baterai mencapai {}%", snap.battery_percent),
+                    "",
+                    theme::ACCENT_PHANTOM,
+                ));
+            } else if !snap.is_on_ac
+                && snap.battery_percent <= start_pct
+                && !self.state.battery_form.low_alert_sent
+            {
+                self.state.battery_form.low_alert_sent = true;
+                self.state.last_battery_alert_instant = Some(Instant::now());
+                tasks.push(self.show_toast(
+                    "ATunnerCode",
+                    &format!("Baterai tersisa {}%", snap.battery_percent),
+                    "",
+                    theme::ACCENT_PHANTOM,
+                ));
             }
         }
 

@@ -625,6 +625,7 @@ impl AppService {
         self.run_blocking(move |s| {
             let msg = s.battery_threshold.apply(enable, start, stop)?;
             let _ = s.update_settings(|settings| {
+                settings.battery_care_alert_enabled = enable;
                 settings.battery_care_start_pct = start;
                 settings.battery_care_stop_pct = stop;
             });
@@ -762,14 +763,13 @@ impl AppService {
             s.use_modern_toast = true;
             s.use_tray_balloon = false;
             s.auto_switch_on_battery = true;
-            s.battery_care_alert_enabled = true;
             s.battery_care_start_pct = 25;
             s.battery_care_stop_pct = 80;
             s.screen_time_enabled = true;
         })?;
         let mut report = self.apply_power_profile_sync(PowerProfile::BalancedDaily)?;
         report.messages.push(
-            "Auto-Setup Aman selesai: Mode Harian Seimbang + Auto-Clean RAM aman SSD (75%) + Battery Care 25%–80% + Screen Time lokal diaktifkan.".into(),
+            "Auto-Setup Aman selesai: Mode Harian Seimbang + Auto-Clean RAM aman SSD (75%) + Screen Time lokal diaktifkan.".into(),
         );
         Ok(report)
     }

@@ -3,13 +3,24 @@
 //! strictly excluding cookies/logins/passwords), Windows Update Cache, and Recycle Bin.
 
 use std::collections::HashSet;
+use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use windows::core::PCWSTR;
+use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+use windows::Win32::System::Services::{
+    CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatus, SC_HANDLE,
+    SC_MANAGER_CONNECT, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_STATUS,
+};
 use windows::Win32::UI::Shell::{
     SHEmptyRecycleBinW, SHQueryRecycleBinW, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI,
     SHERB_NOSOUND, SHQUERYRBINFO,
 };
+
+use crate::win_util::to_wide_null;
+
+const TEMP_MIN_FILE_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum JunkCategory {
@@ -44,7 +55,7 @@ impl JunkCategory {
             Self::TempFiles => "Berkas sementara pengguna dan sistem Windows",
             Self::GpuShaderCache => "Cache shader DirectX, NVIDIA, dan AMD yang menumpuk",
             Self::BrowserCache => "Cache Chrome, Edge, dan Brave (aman, tidak menghapus akun/login)",
-            Self::WindowsUpdateCache => "Sisa berkas unduhan pembaruan Windows dan Prefetch",
+            Self::WindowsUpdateCache => "Sisa berkas unduhan pembaruan Windows (jika layanan Update tidak aktif)",
             Self::RecycleBin => "Berkas terhapus yang masih tersimpan di Tempat Sampah",
         }
     }
@@ -147,9 +158,14 @@ pub fn clean_selected_junk(
         let freed = match cat {
             JunkCategory::RecycleBin => empty_recycle_bin(),
             _ => {
+                let min_age = if cat == JunkCategory::TempFiles {
+                    Some(TEMP_MIN_FILE_AGE)
+                } else {
+                    None
+                };
                 let mut sum = 0u64;
                 for dir in dirs_for_category(cat) {
-                    sum = sum.saturating_add(clean_dir_recursive(&dir, 0, false));
+                    sum = sum.saturating_add(clean_dir_recursive(&dir, 0, false, min_age));
                 }
                 sum
             }
@@ -255,8 +271,11 @@ fn dirs_for_category(cat: JunkCategory) -> Vec<PathBuf> {
             }
         }
         JunkCategory::WindowsUpdateCache => {
-            push_unique(win_dir.join("SoftwareDistribution").join("Download"));
-            push_unique(win_dir.join("Prefetch"));
+            // Never delete Prefetch (slows boot/app launches on HDD & older CPUs).
+            // Only touch SoftwareDistribution\Download when Windows Update service is stopped.
+            if !is_windows_service_running("wuauserv") {
+                push_unique(win_dir.join("SoftwareDistribution").join("Download"));
+            }
         }
         JunkCategory::RecycleBin => {}
     }
@@ -292,6 +311,41 @@ fn empty_recycle_bin() -> u64 {
     }
 }
 
+fn is_windows_service_running(name: &str) -> bool {
+    struct ScGuard(SC_HANDLE);
+    impl Drop for ScGuard {
+        fn drop(&mut self) {
+            if !self.0.is_invalid() {
+                unsafe {
+                    let _ = CloseServiceHandle(self.0);
+                }
+            }
+        }
+    }
+
+    let Ok(scm) = (unsafe { OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT) })
+    else {
+        // Fail closed: assume running so we never corrupt an active update.
+        return true;
+    };
+    let _scm_guard = ScGuard(scm);
+
+    let wname = to_wide_null(name);
+    let Ok(svc) = (unsafe { OpenServiceW(scm, PCWSTR(wname.as_ptr()), SERVICE_QUERY_STATUS) })
+    else {
+        return false;
+    };
+    let _svc_guard = ScGuard(svc);
+
+    let mut status = SERVICE_STATUS::default();
+    unsafe { QueryServiceStatus(svc, &mut status) }.is_ok()
+        && status.dwCurrentState == SERVICE_RUNNING
+}
+
+fn is_reparse_point(meta: &std::fs::Metadata) -> bool {
+    (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0) != 0
+}
+
 fn scan_dir_recursive(dir: &Path, depth: usize, visited: &mut usize) -> (u64, u64) {
     const MAX_DEPTH: usize = 8;
     const MAX_ENTRIES: usize = 30_000;
@@ -308,18 +362,16 @@ fn scan_dir_recursive(dir: &Path, depth: usize, visited: &mut usize) -> (u64, u6
             break;
         }
         *visited += 1;
-        let Ok(ft) = entry.file_type() else {
+        let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
             continue;
         };
-        if ft.is_symlink() {
+        if is_reparse_point(&meta) {
             continue;
         }
-        if ft.is_file() {
-            if let Ok(meta) = entry.metadata() {
-                bytes = bytes.saturating_add(meta.len());
-                files = files.saturating_add(1);
-            }
-        } else if ft.is_dir() {
+        if meta.is_file() {
+            bytes = bytes.saturating_add(meta.len());
+            files = files.saturating_add(1);
+        } else if meta.is_dir() {
             let (b, f) = scan_dir_recursive(&entry.path(), depth + 1, visited);
             bytes = bytes.saturating_add(b);
             files = files.saturating_add(f);
@@ -328,7 +380,12 @@ fn scan_dir_recursive(dir: &Path, depth: usize, visited: &mut usize) -> (u64, u6
     (bytes, files)
 }
 
-fn clean_dir_recursive(dir: &Path, depth: usize, remove_self: bool) -> u64 {
+fn clean_dir_recursive(
+    dir: &Path,
+    depth: usize,
+    remove_self: bool,
+    min_age: Option<Duration>,
+) -> u64 {
     const MAX_DEPTH: usize = 8;
     if depth > MAX_DEPTH {
         return 0;
@@ -336,22 +393,33 @@ fn clean_dir_recursive(dir: &Path, depth: usize, remove_self: bool) -> u64 {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return 0;
     };
+    let now = SystemTime::now();
     let mut freed = 0u64;
     for entry in entries.flatten() {
-        let Ok(ft) = entry.file_type() else {
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
             continue;
         };
-        if ft.is_symlink() {
+        if is_reparse_point(&meta) {
             continue;
         }
-        let path = entry.path();
-        if ft.is_file() {
-            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+        if meta.is_file() {
+            if let Some(required_age) = min_age {
+                let is_old_enough = meta
+                    .modified()
+                    .ok()
+                    .and_then(|mtime| now.duration_since(mtime).ok())
+                    .is_some_and(|age| age >= required_age);
+                if !is_old_enough {
+                    continue;
+                }
+            }
+            let size = meta.len();
             if std::fs::remove_file(&path).is_ok() {
                 freed = freed.saturating_add(size);
             }
-        } else if ft.is_dir() {
-            freed = freed.saturating_add(clean_dir_recursive(&path, depth + 1, true));
+        } else if meta.is_dir() {
+            freed = freed.saturating_add(clean_dir_recursive(&path, depth + 1, true, min_age));
         }
     }
     if remove_self {

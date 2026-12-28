@@ -402,6 +402,9 @@ pub struct BatteryForm {
     pub start_pct_text: String,
     pub stop_pct_text: String,
     pub status: BatteryThresholdStatus,
+    pub loaded: bool,
+    pub high_alert_sent: bool,
+    pub low_alert_sent: bool,
 }
 
 impl BatteryForm {
@@ -411,6 +414,9 @@ impl BatteryForm {
             start_pct_text: s.battery_care_start_pct.to_string(),
             stop_pct_text: s.battery_care_stop_pct.to_string(),
             status: BatteryThresholdStatus::default(),
+            loaded: false,
+            high_alert_sent: false,
+            low_alert_sent: false,
         }
     }
 }

@@ -139,8 +139,10 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
 
     let batt_care_sub = if bf.status.hardware_supported {
         bf.status.backend_name.as_str()
+    } else if !bf.loaded {
+        "Mendeteksi dukungan Charge Threshold..."
     } else {
-        "Notifikasi batas cas 20%–80%"
+        "Tidak didukung hardware • notifikasi Charge Threshold dinonaktifkan"
     };
 
     let batt_care_surface = container(
