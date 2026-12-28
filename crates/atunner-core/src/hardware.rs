@@ -138,6 +138,79 @@ pub fn sanitize_oem_name(raw: &str, fallback: &str) -> String {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HardwareTier {
+    /// Older/low-resource laptops (e.g. Intel Gen 2–6, Pentium/Celeron, <=2C, <=6.5 GB RAM, or legacy iGPU).
+    LegacyPotato,
+    /// Everyday entry laptops (<=4C and <=8.5 GB RAM).
+    EntryDaily,
+    /// Modern systems with comfortable headroom.
+    Modern,
+}
+
+impl HardwareTier {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::LegacyPotato => "Legacy Mode",
+            Self::EntryDaily => "Entry Daily",
+            Self::Modern => "Modern PC",
+        }
+    }
+
+    pub fn prefers_lite_ui(self) -> bool {
+        matches!(self, Self::LegacyPotato)
+    }
+}
+
+/// Extracts the Intel Core generation (2..=14+) from common Windows CPU strings,
+/// e.g. `"Intel(R) Core(TM) i5-4200U CPU"` -> `Some(4)`, `"i3-2350M"` -> `Some(2)`.
+pub fn intel_cpu_generation(cpu_name: &str) -> Option<u32> {
+    let lower = cpu_name.to_ascii_lowercase();
+    for prefix in ["i3-", "i5-", "i7-", "i9-"] {
+        if let Some(pos) = lower.find(prefix) {
+            let digits: String = lower[pos + prefix.len()..]
+                .chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect();
+            if digits.len() == 4 {
+                return digits[..1].parse::<u32>().ok();
+            }
+            if digits.len() >= 5 {
+                return digits[..2].parse::<u32>().ok();
+            }
+        }
+    }
+    None
+}
+
+/// Returns true for older Intel HD integrated GPUs that benefit from disabling heavy shaders/effects.
+pub fn is_legacy_igpu(gpu_summary: &str) -> bool {
+    let lower = gpu_summary.to_ascii_lowercase();
+    [
+        "hd graphics 2000",
+        "hd graphics 2500",
+        "hd graphics 3000",
+        "hd graphics 4000",
+        "hd graphics 4200",
+        "hd graphics 4400",
+        "hd graphics 4600",
+        "hd graphics 5000",
+        "hd graphics 510",
+        "hd graphics 515",
+        "hd graphics 520",
+        "hd graphics 530",
+        "hd graphics 5500",
+        "hd graphics 5600",
+        "hd 3000",
+        "hd 4000",
+        "hd 4400",
+        "hd 520",
+        "hd 5500",
+    ]
+    .iter()
+    .any(|p| lower.contains(p))
+}
+
 impl HardwareProfile {
     pub fn max_turbo_ghz(&self) -> f64 {
         f64::from(self.max_turbo_multiplier) / 10.0
@@ -158,6 +231,38 @@ impl HardwareProfile {
 
     pub fn is_amd(&self) -> bool {
         self.cpu_vendor == CpuVendor::Amd
+    }
+
+    /// Classifies the device into LegacyPotato, EntryDaily, or Modern for safe default tuning.
+    pub fn tier(&self) -> HardwareTier {
+        let lower_cpu = self.cpu_name.to_ascii_lowercase();
+        let is_low_end_family =
+            lower_cpu.contains("pentium") || lower_cpu.contains("celeron") || lower_cpu.contains("atom");
+        let is_intel_gen_2_to_6 = intel_cpu_generation(&self.cpu_name).is_some_and(|g| (2..=6).contains(&g));
+        let legacy_gpu = is_legacy_igpu(&self.gpu_summary);
+
+        if is_intel_gen_2_to_6
+            || is_low_end_family
+            || legacy_gpu
+            || self.physical_cores <= 2
+            || (self.total_ram_gb > 0.0 && self.total_ram_gb <= 6.5)
+        {
+            HardwareTier::LegacyPotato
+        } else if self.physical_cores <= 4 && self.total_ram_gb <= 8.5 {
+            HardwareTier::EntryDaily
+        } else {
+            HardwareTier::Modern
+        }
+    }
+
+    /// Human-readable tier badge text, e.g. `"Legacy Mode • Intel Gen 5"`.
+    pub fn tier_summary(&self) -> String {
+        let tier = self.tier();
+        if let Some(gen) = intel_cpu_generation(&self.cpu_name) {
+            format!("{} • Intel Gen {gen}", tier.label())
+        } else {
+            tier.label().to_string()
+        }
     }
 }
 
@@ -373,5 +478,43 @@ mod tests {
         assert_eq!(sanitize_oem_name("To Be Filled By O.E.M.", "Windows PC"), "Windows PC");
         assert_eq!(sanitize_oem_name("Default string", "Custom"), "Custom");
         assert_eq!(sanitize_oem_name("ASUS VivoBook", "Windows PC"), "ASUS VivoBook");
+    }
+
+    #[test]
+    fn detects_intel_generation_and_hardware_tier() {
+        assert_eq!(intel_cpu_generation("Intel(R) Core(TM) i3-2350M CPU @ 2.30GHz"), Some(2));
+        assert_eq!(intel_cpu_generation("Intel(R) Core(TM) i5-6200U CPU @ 2.30GHz"), Some(6));
+        assert_eq!(intel_cpu_generation("12th Gen Intel(R) Core(TM) i5-12400F"), Some(12));
+        assert_eq!(intel_cpu_generation("AMD Ryzen 5 5500U"), None);
+
+        let old_i5 = HardwareProfile {
+            cpu_name: "Intel(R) Core(TM) i5-5200U CPU @ 2.20GHz".into(),
+            physical_cores: 2,
+            total_ram_gb: 8.0,
+            gpu_summary: "Intel(R) HD Graphics 5500".into(),
+            ..Default::default()
+        };
+        assert_eq!(old_i5.tier(), HardwareTier::LegacyPotato);
+        assert!(old_i5.tier().prefers_lite_ui());
+        assert_eq!(old_i5.tier_summary(), "Legacy Mode • Intel Gen 5");
+
+        let entry = HardwareProfile {
+            cpu_name: "Intel(R) Core(TM) i5-8250U CPU @ 1.60GHz".into(),
+            physical_cores: 4,
+            total_ram_gb: 8.0,
+            gpu_summary: "Intel(R) UHD Graphics 620".into(),
+            ..Default::default()
+        };
+        assert_eq!(entry.tier(), HardwareTier::EntryDaily);
+
+        let modern = HardwareProfile {
+            cpu_name: "13th Gen Intel(R) Core(TM) i7-13700K".into(),
+            physical_cores: 16,
+            total_ram_gb: 32.0,
+            gpu_summary: "NVIDIA GeForce RTX 4070".into(),
+            ..Default::default()
+        };
+        assert_eq!(modern.tier(), HardwareTier::Modern);
+        assert!(!modern.tier().prefers_lite_ui());
     }
 }

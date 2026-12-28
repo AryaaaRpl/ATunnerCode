@@ -10,6 +10,7 @@ use atunner_core::config::AppSettings;
 use atunner_core::hardware::HardwareProfile;
 use atunner_core::health::HealthReport;
 use atunner_core::memory::{CleanTrigger, MemoryArea, MemoryCleanResult, TaskProgress};
+use atunner_core::legacy_mode::LegacyVisualSnapshot;
 use atunner_core::power::{EffectivePreset, LivePowerState, PowerProfile};
 use atunner_core::screentime::{ScreenTimeSummary, ScreenTimeTodayView};
 use atunner_core::security::OfficialUrl;
@@ -584,6 +585,14 @@ pub struct StorageAnalyzerState {
     pub status_banner: Option<String>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct LegacyModeState {
+    pub has_hdd: Option<bool>,
+    pub active: bool,
+    pub snapshot: Option<LegacyVisualSnapshot>,
+    pub status_msg: String,
+}
+
 pub struct UiState {
     pub active_page: Page,
     /// Staggered top-to-bottom page entrance progress (`0.0` -> `1.0`).
@@ -627,6 +636,7 @@ pub struct UiState {
     pub vendor_form: VendorForm,
     pub tweaks_form: TweaksForm,
     pub battery_form: BatteryForm,
+    pub legacy_mode: LegacyModeState,
     pub health_report: Option<HealthReport>,
     pub health_loading: bool,
     pub health_show_progress: bool,
@@ -863,6 +873,16 @@ pub enum Message {
     StorageOpenInExplorer {
         path: String,
         is_dir: bool,
+    },
+
+    // Mode Lancar Harian / Legacy Rescue
+    LegacyStorageProbed(Option<bool>),
+    ApplyLegacyMode,
+    RestoreLegacyMode,
+    LegacyModeFinished {
+        active: bool,
+        snapshot: Option<LegacyVisualSnapshot>,
+        res: Result<Vec<String>, String>,
     },
 
     // Spotlight Tour

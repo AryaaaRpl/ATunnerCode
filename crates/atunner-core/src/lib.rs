@@ -4,6 +4,7 @@ pub mod config;
 pub mod error;
 pub mod hardware;
 pub mod health;
+pub mod legacy_mode;
 pub mod memory;
 pub mod ports;
 pub mod power;

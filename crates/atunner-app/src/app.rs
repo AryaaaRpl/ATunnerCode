@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use atunner_core::config::AppSettings;
+use atunner_core::legacy_mode::build_legacy_mode_plan;
 use atunner_core::memory::{CleanTrigger, MemoryArea, TaskProgress};
 use atunner_core::power::{CustomAcTuning, PowerProfile, PresetOverride};
 use atunner_core::security::OfficialUrl;
@@ -18,6 +19,7 @@ use atunner_core::vendor::throttlestop::{write_throttlestop_ini, ThrottleStopPar
 use atunner_core::vendor::VendorTuningRequest;
 use chrono::Local;
 use atunner_sys_win::junk_win::{clean_selected_junk, format_size_bytes, scan_all_junk};
+use atunner_sys_win::legacy_win;
 use atunner_sys_win::process_win::{
     extract_exe_icon_rgba, open_file_location, open_folder, set_efficiency_mode_pids,
     terminate_pids, trim_self_working_set, ProcessSampler,
@@ -43,7 +45,8 @@ use crate::modal_focus;
 use crate::pages;
 use crate::pages::common;
 use crate::state::{
-    ActivityAiForm, BatteryField, BatteryForm, CpuField, CpuForm, JunkCleanerState, MemoryField,
+    ActivityAiForm, BatteryField, BatteryForm, CpuField, CpuForm, JunkCleanerState,
+    LegacyModeState, MemoryField,
     MemoryForm, Message, ModalState, OverlayMetricsKind, OverlayPhase, OverlayStep, Page,
     ProgressBanner, StartupAppsState, StorageAnalyzerState, StorageContextMenu,
     StorageDeleteConfirm, TaskContextMenu, TaskManagerState, TaskManagerTab, TweaksField,
@@ -181,6 +184,7 @@ impl App {
             vendor_form,
             tweaks_form: TweaksForm::default(),
             battery_form,
+            legacy_mode: LegacyModeState::default(),
             health_report: None,
             health_loading: true,
             health_show_progress: false,
@@ -220,6 +224,7 @@ impl App {
             spawn_dpst_read(Arc::clone(&service)),
             spawn_autostart_query(Arc::clone(&service)),
             spawn_battery_threshold_detect(Arc::clone(&service)),
+            spawn_legacy_storage_probe(),
             spawn_health_scan(Arc::clone(&service)),
             spawn_update_check(Arc::clone(&service)),
         ];
@@ -2233,6 +2238,122 @@ impl App {
             }
 
             // ==================== SPOTLIGHT TOUR ====================
+            Message::LegacyStorageProbed(has_hdd) => {
+                self.state.legacy_mode.has_hdd = has_hdd;
+                Task::none()
+            }
+
+            Message::ApplyLegacyMode => {
+                if self.state.is_busy {
+                    return Task::none();
+                }
+                let hw = self.state.hardware.clone();
+                let has_hdd = self.state.legacy_mode.has_hdd.unwrap_or(false);
+                let existing_snap = self.state.legacy_mode.snapshot.clone();
+                let plan = build_legacy_mode_plan(&hw, has_hdd);
+                let recommended = plan.recommended_profile;
+                let svc = Arc::clone(&self.service);
+                self.begin_progress(
+                    "Mengaktifkan Mode Lancar Harian...",
+                    theme::ACCENT_PHANTOM,
+                );
+                Task::perform(
+                    async move {
+                        let work = tokio::task::spawn_blocking(move || {
+                            let snap = existing_snap
+                                .unwrap_or_else(legacy_win::read_visual_snapshot);
+                            let mut logs = legacy_win::apply_legacy_visuals(&plan)
+                                .map_err(|e| e.to_string())?;
+                            if let Ok(rep) = svc.apply_power_profile_sync(recommended) {
+                                logs.extend(rep.messages);
+                            }
+                            Ok::<_, String>((snap, logs))
+                        })
+                        .await;
+                        match work {
+                            Ok(Ok((snap, logs))) => (Some(snap), Ok(logs)),
+                            Ok(Err(e)) => (None, Err(e)),
+                            Err(e) => (None, Err(e.to_string())),
+                        }
+                    },
+                    |(snapshot, res)| Message::LegacyModeFinished {
+                        active: true,
+                        snapshot,
+                        res,
+                    },
+                )
+            }
+
+            Message::RestoreLegacyMode => {
+                if self.state.is_busy {
+                    return Task::none();
+                }
+                let Some(snap) = self.state.legacy_mode.snapshot.clone() else {
+                    return Task::none();
+                };
+                self.begin_progress(
+                    "Mengembalikan efek visual semula...",
+                    theme::ACCENT_PHANTOM,
+                );
+                Task::perform(
+                    async move {
+                        let work = tokio::task::spawn_blocking(move || {
+                            legacy_win::restore_legacy_visuals(&snap).map_err(|e| e.to_string())
+                        })
+                        .await;
+                        match work {
+                            Ok(res) => res,
+                            Err(e) => Err(e.to_string()),
+                        }
+                    },
+                    |res| Message::LegacyModeFinished {
+                        active: false,
+                        snapshot: None,
+                        res,
+                    },
+                )
+            }
+
+            Message::LegacyModeFinished {
+                active,
+                snapshot,
+                res,
+            } => {
+                self.state.is_busy = false;
+                match res {
+                    Ok(logs) => {
+                        self.state.legacy_mode.active = active;
+                        if active {
+                            if snapshot.is_some() {
+                                self.state.legacy_mode.snapshot = snapshot;
+                            }
+                            self.state.legacy_mode.status_msg = "Aktif".into();
+                        } else {
+                            self.state.legacy_mode.snapshot = None;
+                            self.state.legacy_mode.status_msg = "Dikembalikan".into();
+                        }
+                        for line in logs {
+                            self.push_real_step(line.clone(), "OK", false);
+                            self.log(line);
+                        }
+                        let summary = if active {
+                            "Mode Lancar Harian aktif — visual ringan & daya stabil!"
+                        } else {
+                            "Pengaturan visual berhasil dikembalikan seperti semula."
+                        };
+                        let is_ac = self.state.telemetry.is_on_ac;
+                        Task::batch([
+                            self.finish_progress(summary, theme::ACCENT_PHANTOM),
+                            spawn_live_power(Arc::clone(&self.service), is_ac),
+                        ])
+                    }
+                    Err(e) => {
+                        self.log(format!("[Mode Lancar Harian] Gagal: {e}"));
+                        self.finish_progress(format!("Gagal: {e}"), theme::ACCENT_RED)
+                    }
+                }
+            }
+
             Message::StartTour(step) => {
                 self.state.active_page = Page::Dashboard;
                 self.state.modal = ModalState::Tour(step.min(4));
@@ -3342,6 +3463,18 @@ fn spawn_battery_threshold_detect(service: Arc<AppService>) -> Task<Message> {
                 .map_err(|e| e.to_string())
         },
         Message::BatteryThresholdLoaded,
+    )
+}
+
+fn spawn_legacy_storage_probe() -> Task<Message> {
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(legacy_win::detect_system_drive_is_hdd)
+                .await
+                .ok()
+                .flatten()
+        },
+        Message::LegacyStorageProbed,
     )
 }
 

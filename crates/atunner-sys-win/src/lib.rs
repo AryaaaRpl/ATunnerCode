@@ -8,6 +8,7 @@ pub mod dpapi;
 pub mod hardware_win;
 pub mod ipc;
 pub mod junk_win;
+pub mod legacy_win;
 pub mod memory_win;
 pub mod power_win;
 pub mod process_win;

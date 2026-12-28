@@ -1,6 +1,7 @@
 //! Page 0: Dashboard — Ultra-Clean Phantom Obsidian Pitch-Black (#000000).
 //! Minimal containers, smooth glowing curves, editorial dividers, strict 3-color palette.
 
+use atunner_core::legacy_mode::{build_legacy_mode_plan, diagnose_bottleneck, BottleneckKind};
 use atunner_core::power::PowerProfile;
 use iced::font::Weight;
 use iced::widget::{button, column, container, mouse_area, row, space, text};
@@ -67,7 +68,10 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
     // 4. Borderless 4-Column Editorial Live Metrics Strip with subtle hairlines
     sections.push(build_metrics_strip(state));
 
-    // 5. Mode Performa — 4 Ultra-Plump Phantom Tiles in 1 Row
+    // 5. Mode Lancar Harian / Legacy Rescue Card
+    sections.push(build_legacy_mode_card(state));
+
+    // 6. Mode Performa — 4 Ultra-Plump Phantom Tiles in 1 Row
     let preset_section = column![
         row![
             text("Mode Performa")
@@ -94,6 +98,115 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
     sections.push(preset_section.into());
 
     common::stagger_column(state.page_anim_t, sections)
+}
+
+fn build_legacy_mode_card(state: &UiState) -> Element<'_, Message> {
+    let lm = &state.legacy_mode;
+    let has_hdd = lm.has_hdd.unwrap_or(false);
+    let plan = build_legacy_mode_plan(&state.hardware, has_hdd);
+
+    let top_ram_app = state
+        .task_manager
+        .processes
+        .iter()
+        .max_by(|a, b| a.memory_mb.total_cmp(&b.memory_mb))
+        .map(|p| (p.name.as_str(), p.memory_mb / 1024.0));
+
+    let diag = diagnose_bottleneck(
+        &state.telemetry,
+        &state.hardware,
+        has_hdd,
+        state.task_manager.total_disk_mbs,
+        top_ram_app,
+    );
+
+    let diag_color = match diag.kind {
+        BottleneckKind::ThermalThrottling | BottleneckKind::RamPressure => theme::ACCENT_AMBER,
+        BottleneckKind::DiskIoBusy => theme::TEXT_PRIMARY,
+        BottleneckKind::Healthy => theme::ACCENT_PHANTOM,
+    };
+
+    let storage_badge = match lm.has_hdd {
+        Some(true) => " • HDD",
+        Some(false) => " • SSD",
+        None => "",
+    };
+
+    let badge_text = format!("{}{}", state.hardware.tier_summary(), storage_badge);
+
+    let mut actions = row![
+        button(
+            text(if lm.active {
+                "Terapkan Ulang Mode Lancar"
+            } else {
+                "Aktifkan Mode Lancar Harian"
+            })
+            .size(common::BTN_TEXT_SIZE)
+            .font(FONT_BOLD),
+        )
+        .padding(common::BTN_PRIMARY_PAD)
+        .style(theme::phantom_pill_primary_button)
+        .on_press_maybe((!state.is_busy).then_some(Message::ApplyLegacyMode)),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
+
+    if lm.snapshot.is_some() {
+        actions = actions.push(
+            button(text("Kembalikan Semula").size(common::BTN_TEXT_SIZE).font(FONT_BOLD))
+                .padding([12, 18])
+                .style(theme::phantom_pill_secondary_button)
+                .on_press_maybe((!state.is_busy).then_some(Message::RestoreLegacyMode)),
+        );
+    }
+
+    container(
+        column![
+            row![
+                text("Mode Lancar Harian")
+                    .size(common::SECTION_TITLE_SIZE)
+                    .font(FONT_BOLD)
+                    .color(theme::TEXT_PRIMARY),
+                container(
+                    text(badge_text)
+                        .size(11.0)
+                        .font(FONT_BOLD)
+                        .color(theme::ACCENT_PHANTOM),
+                )
+                .padding([4, 10])
+                .style(theme::phantom_accent_pill_style),
+                space::horizontal(),
+                if lm.active {
+                    text("AKTIF")
+                        .size(11.5)
+                        .font(FONT_BOLD)
+                        .color(theme::ACCENT_PHANTOM)
+                } else {
+                    text("Siap digunakan").size(11.5).color(theme::TEXT_MUTED)
+                },
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center),
+            text(diag.headline)
+                .size(13.5)
+                .font(FONT_BOLD)
+                .color(diag_color),
+            text(format!("{}  {}", diag.suggestion, plan.honest_advice))
+                .size(12.0)
+                .color(theme::TEXT_SECONDARY),
+            actions,
+        ]
+        .spacing(10)
+        .width(Length::Fill),
+    )
+    .width(Length::Fill)
+    .padding([20, 24])
+    .style(if lm.active {
+        theme::phantom_card_active_style
+    } else {
+        theme::phantom_surface_style
+    })
+    .into()
 }
 
 fn build_hero_header(state: &UiState) -> Element<'_, Message> {

@@ -48,17 +48,34 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
     let pct_int = p.display_percent.round().clamp(1.0, 100.0) as u8;
     let ratio = (p.display_percent / 100.0).clamp(0.01, 1.0);
 
-    // Layer 1: Fullscreen GPU-Raymarched Interstellar Black Hole WGSL Shader
-    let shader_layer: Element<'_, Message> = Shader::new(BlackHoleProgram {
-        time: p.anim_tick as f32 * 0.033,
-        coverage: eased_curtain,
-        progress: if show_check { 1.0 } else { ratio },
-        check_t: if show_check { ease_out_cubic(p.check_t) } else { 0.0 },
-        content_alpha,
-    })
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .into();
+    // Layer 1: Fullscreen GPU-Raymarched Black Hole WGSL Shader on modern GPUs;
+    // solid matte #000000 fallback on LegacyPotato hardware (Intel Gen 2–6 / legacy iGPU).
+    let shader_layer: Element<'_, Message> = if state.hardware.tier().prefers_lite_ui() {
+        container(text(""))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(iced::Background::Color(Color {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.0,
+                    a: eased_curtain.clamp(0.0, 1.0),
+                })),
+                ..Default::default()
+            })
+            .into()
+    } else {
+        Shader::new(BlackHoleProgram {
+            time: p.anim_tick as f32 * 0.033,
+            coverage: eased_curtain,
+            progress: if show_check { 1.0 } else { ratio },
+            check_t: if show_check { ease_out_cubic(p.check_t) } else { 0.0 },
+            content_alpha,
+        })
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+    };
 
     if content_alpha <= 0.01 {
         return container(shader_layer)
