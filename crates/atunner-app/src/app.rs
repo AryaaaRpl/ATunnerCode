@@ -17,10 +17,24 @@ use atunner_core::tweaks::TweaksSelection;
 use atunner_core::vendor::throttlestop::{write_throttlestop_ini, ThrottleStopParams};
 use atunner_core::vendor::VendorTuningRequest;
 use chrono::Local;
+use atunner_sys_win::junk_win::{clean_selected_junk, format_size_bytes, scan_all_junk};
+use atunner_sys_win::process_win::{
+    extract_exe_icon_rgba, open_file_location, open_folder, set_efficiency_mode_pids,
+    terminate_pids, trim_self_working_set, ProcessSampler,
+};
+use atunner_sys_win::startup_win::{list_startup_apps, set_startup_app_enabled};
+use atunner_sys_win::storage_win::{
+    list_fixed_drives, move_to_recycle_bin, scan_storage_path,
+};
 use atunner_sys_win::LogRingBuffer;
 use iced::keyboard::{self, key::Named};
-use iced::widget::{button, column, container, operation, row, scrollable, space, stack, text};
-use iced::{event, window, Alignment, Color, Element, Length, Point, Size, Subscription, Task, Theme};
+use iced::widget::{
+    button, column, container, image, mouse_area, operation, row, scrollable, space, stack, text,
+};
+use iced::{
+    clipboard, event, mouse, window, Alignment, Color, Element, Length, Point, Size, Subscription,
+    Task, Theme,
+};
 use tokio::sync::{mpsc, watch};
 use tracing::{error, info, warn};
 
@@ -29,8 +43,10 @@ use crate::modal_focus;
 use crate::pages;
 use crate::pages::common;
 use crate::state::{
-    ActivityAiForm, BatteryField, BatteryForm, CpuField, CpuForm, MemoryField, MemoryForm, Message,
-    ModalState, OverlayMetricsKind, OverlayPhase, OverlayStep, Page, ProgressBanner, TweaksField,
+    ActivityAiForm, BatteryField, BatteryForm, CpuField, CpuForm, JunkCleanerState, MemoryField,
+    MemoryForm, Message, ModalState, OverlayMetricsKind, OverlayPhase, OverlayStep, Page,
+    ProgressBanner, StartupAppsState, StorageAnalyzerState, StorageContextMenu,
+    StorageDeleteConfirm, TaskContextMenu, TaskManagerState, TaskManagerTab, TweaksField,
     TweaksForm, UiState, VendorField, VendorForm,
 };
 use crate::theme;
@@ -44,10 +60,10 @@ use crate::widgets::spotlight_tour;
 use crate::widgets::toast_view::{self, ToastContent};
 use crate::win_window;
 
-pub const MAIN_WINDOW_TITLE: &str = "ATunnerCode — Hardware & RAM Optimizer";
+pub const MAIN_WINDOW_TITLE: &str = "ATunnerCode";
 const TOAST_WINDOW_TITLE: &str = "ATunnerCode Notification";
-const TOAST_W: f32 = 388.0;
-const TOAST_H: f32 = 114.0;
+const TOAST_W: f32 = 272.0;
+const TOAST_H: f32 = 44.0;
 
 pub struct App {
     service: Arc<AppService>,
@@ -63,6 +79,11 @@ pub struct App {
     log_ring: Option<LogRingBuffer>,
     ring_tail: Option<String>,
     last_log_sync: Instant,
+    process_sampler: Arc<std::sync::Mutex<ProcessSampler>>,
+    extracted_icons: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+    task_mgr_inflight: bool,
+    last_task_mgr_poll: Instant,
+    cursor_pos: Point,
     state: UiState,
 }
 
@@ -122,6 +143,17 @@ impl App {
 
         let state = UiState {
             active_page: Page::Dashboard,
+            page_anim_t: 0.0,
+            sidebar_hovered: false,
+            sidebar_width_t: 0.0,
+            sidebar_collapse_deadline: None,
+            task_manager: TaskManagerState::default(),
+            junk_cleaner: JunkCleanerState::default(),
+            startup_apps: StartupAppsState::default(),
+            storage_analyzer: StorageAnalyzerState {
+                show_treemap: true,
+                ..Default::default()
+            },
             main_window: Some(main_id),
             toast_window: None,
             toast_content: None,
@@ -172,6 +204,11 @@ impl App {
             log_ring,
             ring_tail: None,
             last_log_sync: Instant::now(),
+            process_sampler: Arc::new(std::sync::Mutex::new(ProcessSampler::new())),
+            extracted_icons: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
+            task_mgr_inflight: false,
+            last_task_mgr_poll: Instant::now() - Duration::from_secs(10),
+            cursor_pos: Point::ORIGIN,
             state,
         };
         app.sync_logs_from_ring();
@@ -233,8 +270,28 @@ impl App {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        let tick_ms = if self.state.progress.visible { 16 } else { 50 };
-        Subscription::batch([
+        let sidebar_target = if self.state.sidebar_hovered
+            || self
+                .state
+                .sidebar_collapse_deadline
+                .is_some_and(|d| Instant::now() < d)
+        {
+            1.0
+        } else {
+            0.0
+        };
+        let sidebar_animating = (self.state.sidebar_width_t - sidebar_target).abs() > 0.005;
+
+        let tick_ms = if self.state.page_anim_t < 1.0 || sidebar_animating {
+            16
+        } else if self.state.progress.visible {
+            33
+        } else if self.state.main_window.is_some() {
+            250
+        } else {
+            500
+        };
+        let mut subs = vec![
             window::close_requests().map(Message::WindowCloseRequested),
             iced::time::every(Duration::from_millis(tick_ms)).map(|_| Message::PollPlatformTick),
             event::listen_with(|ev, _status, _id| match ev {
@@ -249,17 +306,76 @@ impl App {
                 }) => Some(Message::KeyboardTab {
                     shift: modifiers.shift(),
                 }),
+                event::Event::Window(window::Event::Resized(size)) => {
+                    Some(Message::WindowResized(size))
+                }
                 _ => None,
             }),
-        ])
+        ];
+        if self.state.active_page == Page::TaskManager || self.state.active_page == Page::Storage {
+            subs.push(event::listen_with(|ev, _status, _id| match ev {
+                event::Event::Mouse(mouse::Event::CursorMoved { position }) => {
+                    Some(Message::CursorMoved(position))
+                }
+                _ => None,
+            }));
+        }
+        Subscription::batch(subs)
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::SidebarHoverEnter => {
+                self.state.sidebar_hovered = true;
+                self.state.sidebar_collapse_deadline = None;
+                Task::none()
+            }
+
+            Message::SidebarHoverExit => {
+                self.state.sidebar_hovered = false;
+                self.state.sidebar_collapse_deadline =
+                    Some(Instant::now() + Duration::from_secs(2));
+                Task::none()
+            }
+
             Message::SelectPage(page) => {
+                let prev = self.state.active_page;
                 self.state.active_page = page;
+                if !self.state.sidebar_hovered && self.state.sidebar_width_t > 0.1 {
+                    self.state.sidebar_collapse_deadline =
+                        Some(Instant::now() + Duration::from_secs(2));
+                }
+                if prev != page {
+                    self.state.page_anim_t = 0.0;
+                }
+                if prev == Page::TaskManager && page != Page::TaskManager {
+                    // Release process list memory when leaving Task Manager
+                    self.state.task_manager.processes.clear();
+                    self.state.task_manager.processes.shrink_to_fit();
+                    self.state.task_manager.context_menu = None;
+                }
                 if page == Page::ActivityAi {
                     self.refresh_screen_time_state();
+                } else if page == Page::TaskManager {
+                    if self.state.task_manager.active_tab == TaskManagerTab::StartupApps {
+                        if !self.state.startup_apps.loaded {
+                            self.state.startup_apps.loading = true;
+                            return self.spawn_startup_apps_scan();
+                        }
+                    } else {
+                        return self.spawn_task_manager_refresh();
+                    }
+                } else if page == Page::Health && self.state.junk_cleaner.scan.is_none() {
+                    self.state.junk_cleaner.scanning = true;
+                    return spawn_junk_scan();
+                } else if page == Page::Storage && self.state.storage_analyzer.drives.is_empty() {
+                    let drives = list_fixed_drives();
+                    let default_drv = drives
+                        .first()
+                        .map(|d| d.root.clone())
+                        .unwrap_or_else(|| r"C:\".into());
+                    self.state.storage_analyzer.drives = drives;
+                    self.state.storage_analyzer.selected_drive = default_drv;
                 }
                 Task::none()
             }
@@ -268,6 +384,8 @@ impl App {
                 if self.state.main_window == Some(id) {
                     win_window::apply_dark_titlebar_by_title(MAIN_WINDOW_TITLE);
                     self.service.set_window_visible(true);
+                } else if self.state.toast_window == Some(id) {
+                    win_window::apply_toast_window_style(TOAST_WINDOW_TITLE);
                 }
                 Task::none()
             }
@@ -282,6 +400,9 @@ impl App {
                     if self.state.settings.minimize_to_tray {
                         self.state.main_window = None;
                         self.service.set_window_visible(false);
+                        self.state.task_manager.processes.clear();
+                        self.state.task_manager.processes.shrink_to_fit();
+                        trim_self_working_set();
                         self.log("ATunnerCode diminimalkan ke System Tray (hemat RAM di background).");
                         return window::close(id);
                     }
@@ -291,6 +412,18 @@ impl App {
             }
 
             Message::KeyboardEscape => {
+                if self.state.storage_analyzer.delete_confirm.is_some() {
+                    self.state.storage_analyzer.delete_confirm = None;
+                    return Task::none();
+                }
+                if self.state.storage_analyzer.context_menu.is_some() {
+                    self.state.storage_analyzer.context_menu = None;
+                    return Task::none();
+                }
+                if self.state.task_manager.context_menu.is_some() {
+                    self.state.task_manager.context_menu = None;
+                    return Task::none();
+                }
                 match self.state.modal {
                     ModalState::Tour(_) => return self.update(Message::FinishTour),
                     ModalState::PresetEditor { .. } => {
@@ -790,10 +923,10 @@ impl App {
                 self.persist_memory_form();
                 self.log("Notifikasi tes dikirim sesuai pengaturan Anda.");
                 self.show_toast(
-                    "ATunnerCode • Tes Notifikasi",
-                    "RAM dibebaskan 384.5 MB (76% -> 58%)",
-                    "Pemicu: Tes Notifikasi • Selesai dalam 120 ms",
-                    theme::ACCENT_GREEN,
+                    "ATunnerCode",
+                    "RAM dibebaskan 384 MB",
+                    "",
+                    theme::ACCENT_PHANTOM,
                 )
             }
 
@@ -875,21 +1008,13 @@ impl App {
                             || (!is_auto && self.state.settings.notify_on_manual_clean);
 
                         if should_notify && self.state.settings.use_modern_toast {
-                            let title = if is_auto {
-                                "ATunnerCode • Auto-Clean Background"
-                            } else {
-                                "ATunnerCode • Pembersihan RAM"
-                            };
-                            let msg = format!(
-                                "RAM dibebaskan {:.1} MB ({}% -> {}%)",
-                                freed, r.before.load_percent, r.after.load_percent
-                            );
-                            let meta = format!(
-                                "Pemicu: {} • Selesai dalam {} ms",
-                                r.trigger.label(),
-                                r.duration_ms
-                            );
-                            tasks.push(self.show_toast(title, &msg, &meta, theme::ACCENT_GREEN));
+                            let msg = format!("RAM dibebaskan {:.0} MB", freed.max(0.0));
+                            tasks.push(self.show_toast(
+                                "ATunnerCode",
+                                &msg,
+                                "",
+                                theme::ACCENT_PHANTOM,
+                            ));
                         }
                         Task::batch(tasks)
                     }
@@ -1374,6 +1499,59 @@ impl App {
                 Task::none()
             }
 
+            Message::RefreshStartupApps => {
+                if self.state.startup_apps.loading {
+                    return Task::none();
+                }
+                self.state.startup_apps.loading = true;
+                self.state.startup_apps.status_banner = None;
+                self.spawn_startup_apps_scan()
+            }
+
+            Message::StartupAppsLoaded(apps, new_icons) => {
+                self.state.startup_apps.loading = false;
+                self.state.startup_apps.loaded = true;
+                self.state.startup_apps.apps = apps;
+                for (path_key, maybe_rgba) in new_icons {
+                    let handle =
+                        maybe_rgba.map(|(w, h, rgba)| image::Handle::from_rgba(w, h, rgba));
+                    self.state.task_manager.icon_cache.insert(path_key, handle);
+                }
+                Task::none()
+            }
+
+            Message::ToggleStartupApp(idx, enable) => {
+                let Some(entry) = self.state.startup_apps.apps.get(idx).cloned() else {
+                    return Task::none();
+                };
+                match set_startup_app_enabled(&entry, enable) {
+                    Ok(()) => {
+                        if let Some(item) = self.state.startup_apps.apps.get_mut(idx) {
+                            item.enabled = enable;
+                        }
+                        let state_lbl = if enable { "diaktifkan" } else { "dinonaktifkan" };
+                        let msg = format!("Startup '{}' berhasil {state_lbl}.", entry.name);
+                        self.log(format!("[Startup Manager] {msg}"));
+                        self.state.startup_apps.status_banner = Some(msg);
+                    }
+                    Err(e) => {
+                        let msg = format!("{e}");
+                        self.log(format!("[Startup Manager] {msg}"));
+                        self.state.startup_apps.status_banner = Some(msg);
+                    }
+                }
+                Task::none()
+            }
+
+            Message::StartupAppOpenFolder(folder) => {
+                if let Err(e) = open_folder(&folder) {
+                    let msg = format!("{e}");
+                    self.log(format!("[Startup Manager] {msg}"));
+                    self.state.startup_apps.status_banner = Some(msg);
+                }
+                Task::none()
+            }
+
             // ==================== HEALTH & BATTERY ====================
             Message::RefreshHealth(show_progress) => {
                 if show_progress {
@@ -1425,6 +1603,76 @@ impl App {
                         self.finish_progress(format!("Gagal: {e}"), theme::ACCENT_RED)
                     }
                 }
+            }
+
+            Message::ToggleJunkCategory(cat, enabled) => {
+                if enabled {
+                    self.state.junk_cleaner.selected.insert(cat);
+                } else {
+                    self.state.junk_cleaner.selected.remove(&cat);
+                }
+                Task::none()
+            }
+
+            Message::ScanJunk => {
+                if self.state.junk_cleaner.scanning {
+                    return Task::none();
+                }
+                self.state.junk_cleaner.scanning = true;
+                spawn_junk_scan()
+            }
+
+            Message::JunkScanned(report) => {
+                self.state.junk_cleaner.scanning = false;
+                self.state.junk_cleaner.scan = Some(report);
+                Task::none()
+            }
+
+            Message::CleanSelectedJunk => {
+                if self.state.is_busy || self.state.junk_cleaner.selected.is_empty() {
+                    return Task::none();
+                }
+                let selected = self.state.junk_cleaner.selected.clone();
+                self.begin_progress(
+                    "Membersihkan sampah & cache sistem...",
+                    theme::ACCENT_PHANTOM,
+                );
+                let tx = self.progress_tx.clone();
+                let total_cats = selected.len().max(1);
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            let mut idx = 0usize;
+                            clean_selected_junk(&selected, |cat, freed| {
+                                idx += 1;
+                                let pct = ((idx * 90) / total_cats).clamp(15, 95) as u8;
+                                let label = format!(
+                                    "{}: {} dibebaskan",
+                                    cat.title(),
+                                    format_size_bytes(freed)
+                                );
+                                let _ = tx.try_send(TaskProgress::new(pct, label));
+                            })
+                        })
+                        .await
+                        .unwrap_or_default()
+                    },
+                    Message::JunkCleaned,
+                )
+            }
+
+            Message::JunkCleaned(report) => {
+                self.state.is_busy = false;
+                let total_txt = format_size_bytes(report.total_freed_bytes);
+                let msg = format!("Pembersihan selesai — {total_txt} ruang penyimpanan dibebaskan!");
+                self.log(format!("[Deep Cleaner] {msg}"));
+                self.state.junk_cleaner.last_cleaned_summary = Some(msg.clone());
+                self.state.junk_cleaner.scanning = true;
+                Task::batch([
+                    self.finish_progress(msg, theme::ACCENT_PHANTOM),
+                    spawn_junk_scan(),
+                    spawn_health_scan(Arc::clone(&self.service)),
+                ])
             }
 
             Message::BatteryChanged(field) => {
@@ -1635,6 +1883,354 @@ impl App {
                 )
             }
 
+            // ==================== TASK MANAGER ====================
+            Message::CursorMoved(pos) => {
+                self.cursor_pos = pos;
+                Task::none()
+            }
+
+            Message::WindowResized(size) => {
+                self.state.task_manager.window_size = size;
+                Task::none()
+            }
+
+            Message::TaskManagerSelectTab(tab) => {
+                if self.state.task_manager.active_tab != tab {
+                    self.state.task_manager.active_tab = tab;
+                    self.state.task_manager.context_menu = None;
+                    self.state.page_anim_t = 0.0;
+                    if tab == TaskManagerTab::StartupApps {
+                        if !self.state.startup_apps.loaded {
+                            self.state.startup_apps.loading = true;
+                            return self.spawn_startup_apps_scan();
+                        }
+                    } else {
+                        return self.spawn_task_manager_refresh();
+                    }
+                }
+                Task::none()
+            }
+
+            Message::TaskManagerSearch(q) => {
+                self.state.task_manager.search_query = q;
+                self.state.task_manager.context_menu = None;
+                Task::none()
+            }
+
+            Message::StartupAppsSearch(q) => {
+                self.state.task_manager.startup_search = q;
+                Task::none()
+            }
+
+            Message::TaskManagerSort(col) => {
+                let tm = &mut self.state.task_manager;
+                tm.context_menu = None;
+                if tm.sort_col == col {
+                    tm.sort_desc = !tm.sort_desc;
+                } else {
+                    tm.sort_col = col;
+                    tm.sort_desc = !matches!(col, crate::state::TaskSortColumn::Name);
+                }
+                Task::none()
+            }
+
+            Message::TaskManagerSelectGroup(key) => {
+                self.state.task_manager.selected_key = Some(key);
+                self.state.task_manager.selected_pid = None;
+                self.state.task_manager.context_menu = None;
+                self.state.task_manager.status_banner = None;
+                Task::none()
+            }
+
+            Message::TaskManagerSelectPid(key, pid) => {
+                self.state.task_manager.selected_key = Some(key);
+                self.state.task_manager.selected_pid = Some(pid);
+                self.state.task_manager.context_menu = None;
+                self.state.task_manager.status_banner = None;
+                Task::none()
+            }
+
+            Message::TaskManagerToggleExpand(key) => {
+                self.state.task_manager.context_menu = None;
+                let set = &mut self.state.task_manager.expanded_groups;
+                if !set.remove(&key) {
+                    set.insert(key);
+                }
+                Task::none()
+            }
+
+            Message::TaskManagerOpenContextMenu { exe_key, pid } => {
+                self.state.task_manager.selected_key = Some(exe_key.clone());
+                self.state.task_manager.selected_pid = pid;
+                self.state.task_manager.context_menu = Some(TaskContextMenu {
+                    exe_key,
+                    pid,
+                    x: self.cursor_pos.x,
+                    y: self.cursor_pos.y,
+                });
+                Task::none()
+            }
+
+            Message::TaskManagerCloseContextMenu => {
+                self.state.task_manager.context_menu = None;
+                Task::none()
+            }
+
+            Message::TaskManagerEndTask => {
+                self.state.task_manager.context_menu = None;
+                let pids = self.selected_task_manager_pids();
+                if pids.is_empty() {
+                    return Task::none();
+                }
+                match terminate_pids(&pids) {
+                    Ok(n) => {
+                        let msg = format!("{n} proses berhasil dihentikan.");
+                        self.log(format!("[Task Manager] {msg}"));
+                        self.state.task_manager.status_banner = Some(msg);
+                        self.state.task_manager.selected_pid = None;
+                        return self.spawn_task_manager_refresh();
+                    }
+                    Err(e) => {
+                        let msg = format!("{e}");
+                        self.log(format!("[Task Manager] {msg}"));
+                        self.state.task_manager.status_banner = Some(msg);
+                    }
+                }
+                Task::none()
+            }
+
+            Message::TaskManagerToggleEfficiency => {
+                self.state.task_manager.context_menu = None;
+                let pids = self.selected_task_manager_pids();
+                if pids.is_empty() {
+                    return Task::none();
+                }
+                let currently_eco = self
+                    .state
+                    .task_manager
+                    .processes
+                    .iter()
+                    .filter(|p| pids.contains(&p.pid))
+                    .all(|p| p.efficiency_mode);
+                let target_enable = !currently_eco;
+                match set_efficiency_mode_pids(&pids, target_enable) {
+                    Ok(n) => {
+                        let msg = if target_enable {
+                            format!("Efficiency Mode aktif untuk {n} proses.")
+                        } else {
+                            format!("Efficiency Mode dimatikan untuk {n} proses.")
+                        };
+                        self.log(format!("[Task Manager] {msg}"));
+                        self.state.task_manager.status_banner = Some(msg);
+                        return self.spawn_task_manager_refresh();
+                    }
+                    Err(e) => {
+                        let msg = format!("{e}");
+                        self.log(format!("[Task Manager] {msg}"));
+                        self.state.task_manager.status_banner = Some(msg);
+                    }
+                }
+                Task::none()
+            }
+
+            Message::TaskManagerGoToFile => {
+                self.state.task_manager.context_menu = None;
+                let path = self.selected_task_manager_exe_path();
+                if let Some(p) = path {
+                    if let Err(e) = open_file_location(&p) {
+                        let msg = format!("{e}");
+                        self.log(format!("[Task Manager] {msg}"));
+                        self.state.task_manager.status_banner = Some(msg);
+                    }
+                }
+                Task::none()
+            }
+
+            Message::TaskManagerCopyPid => {
+                self.state.task_manager.context_menu = None;
+                let pids = self.selected_task_manager_pids();
+                if let Some(&pid) = pids.first() {
+                    self.state.task_manager.status_banner =
+                        Some(format!("PID {pid} disalin ke clipboard."));
+                    return clipboard::write(pid.to_string());
+                }
+                Task::none()
+            }
+
+            Message::TaskManagerSnapshotLoaded(snap, new_icons) => {
+                self.task_mgr_inflight = false;
+                for (path_key, maybe_rgba) in new_icons {
+                    let handle = maybe_rgba.map(|(w, h, rgba)| image::Handle::from_rgba(w, h, rgba));
+                    self.state.task_manager.icon_cache.insert(path_key, handle);
+                }
+                if self.state.active_page == Page::TaskManager {
+                    self.state.task_manager.processes = snap.processes;
+                    self.state.task_manager.total_disk_mbs = snap.total_disk_mbs;
+                }
+                Task::none()
+            }
+
+            // ==================== STORAGE ANALYZER (WIZTREE 3-PANE) ====================
+            Message::StorageSelectDrive(root) => {
+                self.state.storage_analyzer.selected_drive = root;
+                self.state.storage_analyzer.expanded_paths.clear();
+                self.state.storage_analyzer.selected_path = None;
+                self.state.storage_analyzer.scan = None;
+                self.state.storage_analyzer.status_banner = None;
+                Task::none()
+            }
+
+            Message::StorageScanPath(path) => {
+                if self.state.storage_analyzer.scanning {
+                    return Task::none();
+                }
+                self.state.storage_analyzer.scanning = true;
+                self.state.storage_analyzer.status_banner = None;
+                self.state.storage_analyzer.expanded_paths.clear();
+                self.state.storage_analyzer.selected_path = None;
+                spawn_storage_scan(path)
+            }
+
+            Message::StorageScanFinished(result) => {
+                self.state.storage_analyzer.scanning = false;
+                let root_path = result.root.path.clone();
+                self.state.storage_analyzer.expanded_paths.clear();
+                self.state
+                    .storage_analyzer
+                    .expanded_paths
+                    .insert(root_path.clone());
+                self.state.storage_analyzer.selected_path = Some((root_path, true));
+                self.state.storage_analyzer.scan = Some(Arc::new(result));
+                Task::none()
+            }
+
+            Message::StorageToggleExpand(path) => {
+                let set = &mut self.state.storage_analyzer.expanded_paths;
+                if !set.remove(&path) {
+                    set.insert(path);
+                }
+                Task::none()
+            }
+
+            Message::StorageSelectItem { path, is_dir } => {
+                self.state.storage_analyzer.selected_path = Some((path, is_dir));
+                self.state.storage_analyzer.context_menu = None;
+                self.state.storage_analyzer.status_banner = None;
+                Task::none()
+            }
+
+            Message::StorageOpenContextMenu {
+                path,
+                name,
+                is_dir,
+                bytes,
+            } => {
+                self.state.storage_analyzer.selected_path = Some((path.clone(), is_dir));
+                self.state.storage_analyzer.context_menu = Some(StorageContextMenu {
+                    path,
+                    name,
+                    is_dir,
+                    bytes,
+                    x: self.cursor_pos.x,
+                    y: self.cursor_pos.y,
+                });
+                Task::none()
+            }
+
+            Message::StorageCloseContextMenu => {
+                self.state.storage_analyzer.context_menu = None;
+                Task::none()
+            }
+
+            Message::StorageRequestDeleteConfirm => {
+                if let Some(menu) = self.state.storage_analyzer.context_menu.take() {
+                    self.state.storage_analyzer.delete_confirm = Some(StorageDeleteConfirm {
+                        path: menu.path,
+                        name: menu.name,
+                        is_dir: menu.is_dir,
+                        bytes: menu.bytes,
+                    });
+                }
+                Task::none()
+            }
+
+            Message::StorageCancelDelete => {
+                self.state.storage_analyzer.delete_confirm = None;
+                Task::none()
+            }
+
+            Message::StorageConfirmDelete => {
+                let Some(confirm) = self.state.storage_analyzer.delete_confirm.take() else {
+                    return Task::none();
+                };
+                match move_to_recycle_bin(&confirm.path) {
+                    Ok(()) => {
+                        let msg = format!("'{}' dipindahkan ke Recycle Bin.", confirm.name);
+                        self.log(format!("[Storage Analyzer] {msg}"));
+                        self.state.storage_analyzer.status_banner = Some(msg);
+                        let rescan_root = self
+                            .state
+                            .storage_analyzer
+                            .scan
+                            .as_ref()
+                            .map(|s| s.root.path.clone())
+                            .unwrap_or_else(|| self.state.storage_analyzer.selected_drive.clone());
+                        self.state.storage_analyzer.scanning = true;
+                        spawn_storage_scan(rescan_root)
+                    }
+                    Err(e) => {
+                        let msg = format!("{e}");
+                        self.log(format!("[Storage Analyzer] {msg}"));
+                        self.state.storage_analyzer.status_banner = Some(msg);
+                        Task::none()
+                    }
+                }
+            }
+
+            Message::StorageCopyPath(path) => {
+                self.state.storage_analyzer.context_menu = None;
+                self.state.storage_analyzer.status_banner =
+                    Some(format!("Path disalin: {path}"));
+                clipboard::write(path)
+            }
+
+            Message::StorageSetViewMode(mode) => {
+                self.state.storage_analyzer.context_menu = None;
+                self.state.storage_analyzer.view_mode = mode;
+                Task::none()
+            }
+
+            Message::StorageSearchFiles(q) => {
+                self.state.storage_analyzer.file_search = q;
+                Task::none()
+            }
+
+            Message::StorageFilterByExt(ext) => {
+                self.state.storage_analyzer.context_menu = None;
+                self.state.storage_analyzer.file_search = ext;
+                self.state.storage_analyzer.view_mode = crate::state::StorageViewMode::LargestFiles;
+                Task::none()
+            }
+
+            Message::StorageToggleTreemap => {
+                self.state.storage_analyzer.show_treemap =
+                    !self.state.storage_analyzer.show_treemap;
+                Task::none()
+            }
+
+            Message::StorageOpenInExplorer { path, is_dir } => {
+                self.state.storage_analyzer.context_menu = None;
+                let res = if is_dir {
+                    open_folder(&path)
+                } else {
+                    open_file_location(&path)
+                };
+                if let Err(e) = res {
+                    self.state.storage_analyzer.status_banner = Some(format!("{e}"));
+                }
+                Task::none()
+            }
+
             // ==================== SPOTLIGHT TOUR ====================
             Message::StartTour(step) => {
                 self.state.active_page = Page::Dashboard;
@@ -1686,9 +2282,16 @@ impl App {
             return container(text("")).into();
         }
 
-        let shell = row![self.view_sidebar(), self.view_right_shell()]
-            .width(Length::Fill)
-            .height(Length::Fill);
+        let shell = row![
+            self.view_sidebar(),
+            container(text("").size(1))
+                .width(Length::Fixed(1.0))
+                .height(Length::Fill)
+                .style(theme::vertical_divider_style),
+            self.view_right_shell(),
+        ]
+        .width(Length::Fill)
+        .height(Length::Fill);
 
         let base = container(shell)
             .width(Length::Fill)
@@ -1713,6 +2316,7 @@ impl App {
                 base,
                 preset_editor::view(
                     draft,
+                    self.state.vendor_status.available,
                     Message::PresetEditorChanged,
                     Message::ResetPresetOverride,
                     Message::CloseModal,
@@ -1724,101 +2328,182 @@ impl App {
             .into(),
         };
 
+        let with_ctx: Element<'_, Message> = if self.state.active_page == Page::TaskManager {
+            if let Some(menu) = pages::task_manager::context_menu_overlay(&self.state) {
+                stack![with_modal, menu]
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .into()
+            } else {
+                with_modal
+            }
+        } else if self.state.active_page == Page::Storage {
+            if let Some(ov) = pages::storage::overlay(&self.state) {
+                stack![with_modal, ov]
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .into()
+            } else {
+                with_modal
+            }
+        } else {
+            with_modal
+        };
+
         if self.state.progress.visible {
-            stack![with_modal, progress_overlay::view(&self.state)]
+            stack![with_ctx, progress_overlay::view(&self.state)]
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .into()
         } else {
-            with_modal
+            with_ctx
         }
     }
 
     fn view_sidebar(&self) -> Element<'_, Message> {
-        let brand = row![
-            icons::brand_logo(32.0),
-            column![
-                text("ATunnerCode").size(14.5).color(theme::TEXT_PRIMARY),
-                text(format!("v{}", atunner_core::APP_VERSION))
-                    .size(10.5)
-                    .color(theme::TEXT_MUTED),
-            ]
-            .spacing(1),
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center);
+        let t = self.state.sidebar_width_t.clamp(0.0, 1.0);
+        let eased = 1.0 - (1.0 - t).powi(3);
+        let sidebar_w = 64.0 + (218.0 - 64.0) * eased;
+        let show_labels = t > 0.45;
 
-        let mut nav = column![].spacing(6).width(Length::Fill);
+        let mut nav = column![].spacing(4).width(Length::Fill);
         for page in Page::ALL {
             let active = self.state.active_page == page;
             let ic_color = if active {
                 theme::ACCENT_PHANTOM
             } else {
-                theme::TEXT_SECONDARY
+                theme::TEXT_MUTED
             };
-            let btn = button(
-                row![
-                    icons::icon(page.icon(), ic_color, 17.0),
-                    text(page.title()).size(13.0),
-                ]
-                .spacing(12)
-                .align_y(Alignment::Center),
-            )
-            .width(Length::Fill)
-            .padding([11, 14])
-            .style(theme::nav_item_button(active))
-            .on_press(Message::SelectPage(page));
+            let indicator = container(text("").size(1))
+                .width(Length::Fixed(3.0))
+                .height(Length::Fixed(16.0))
+                .style(if active {
+                    theme::fill_bar_style(theme::ACCENT_PHANTOM)
+                } else {
+                    theme::fill_bar_style(Color::TRANSPARENT)
+                });
+
+            let btn_row = if show_labels {
+                let label_el = if active {
+                    text(page.title())
+                        .size(13.0)
+                        .font(common::FONT_BOLD)
+                        .wrapping(text::Wrapping::None)
+                        .color(theme::TEXT_PRIMARY)
+                } else {
+                    text(page.title())
+                        .size(13.0)
+                        .wrapping(text::Wrapping::None)
+                };
+                row![indicator, icons::icon(page.icon(), ic_color, 16.0), label_el]
+                    .spacing(10)
+                    .align_y(Alignment::Center)
+            } else {
+                row![indicator, icons::icon(page.icon(), ic_color, 17.0)]
+                    .spacing(7)
+                    .align_y(Alignment::Center)
+            };
+
+            let btn = button(btn_row)
+                .width(Length::Fill)
+                .padding(if show_labels { [10, 12] } else { [10, 9] })
+                .style(theme::nav_item_button(active))
+                .on_press(Message::SelectPage(page));
             nav = nav.push(btn);
         }
 
         let mem = &self.state.telemetry.memory;
-        let bottom_card = container(
+        let bottom_ram: Element<'_, Message> = if show_labels {
             column![
+                common::divider(),
                 row![
-                    text("RAM").size(12.0).color(theme::TEXT_SECONDARY),
+                    text("RAM")
+                        .size(11.5)
+                        .font(common::FONT_BOLD)
+                        .color(theme::TEXT_MUTED),
                     space::horizontal(),
-                    common::tabular_text(
-                        format!("{}%", mem.load_percent),
-                        13.0,
-                        theme::ACCENT_PHANTOM,
-                    ),
+                    text(format!("{}%", mem.load_percent))
+                        .size(12.5)
+                        .font(common::FONT_MONO_BOLD)
+                        .color(theme::ACCENT_PHANTOM),
                 ]
                 .align_y(Alignment::Center),
-                common::tabular_text(
-                    format!("{:.1} / {:.1} GB", mem.used_gb(), mem.total_gb()),
-                    11.0,
-                    theme::TEXT_MUTED,
-                ),
-                common::progress_bar(mem.load_percent as f32 / 100.0, theme::ACCENT_PHANTOM, 7.0),
+                common::progress_bar(mem.load_percent as f32 / 100.0, theme::ACCENT_PHANTOM, 5.0),
+                text(format!("{:.1} / {:.1} GB", mem.used_gb(), mem.total_gb()))
+                    .size(11.0)
+                    .font(iced::Font::MONOSPACE)
+                    .wrapping(text::Wrapping::None)
+                    .color(theme::TEXT_MUTED),
                 button(
-                    container(text("Bersihkan RAM").size(12.0))
-                        .width(Length::Fill)
-                        .center_x(Length::Fill),
+                    container(
+                        text("Bersihkan RAM")
+                            .size(12.0)
+                            .font(common::FONT_BOLD)
+                            .wrapping(text::Wrapping::None),
+                    )
+                    .width(Length::Fill)
+                    .center_x(Length::Fill),
                 )
                 .width(Length::Fill)
                 .padding([10, 12])
-                .style(theme::phantom_primary_button)
+                .style(theme::phantom_pill_secondary_button)
                 .on_press_maybe(
                     (!self.state.is_busy)
-                        .then_some(Message::RunMemoryClean(CleanTrigger::Manual))
+                        .then_some(Message::RunMemoryClean(CleanTrigger::Manual)),
                 ),
             ]
-            .spacing(9),
-        )
-        .width(Length::Fill)
-        .padding(14)
-        .style(theme::card_style);
+            .spacing(10)
+            .width(Length::Fill)
+            .into()
+        } else {
+            column![
+                common::divider(),
+                container(
+                    text(format!("{}%", mem.load_percent))
+                        .size(11.0)
+                        .font(common::FONT_MONO_BOLD)
+                        .color(theme::ACCENT_PHANTOM),
+                )
+                .width(Length::Fill)
+                .center_x(Length::Fill),
+                common::progress_bar(mem.load_percent as f32 / 100.0, theme::ACCENT_PHANTOM, 4.0),
+                button(
+                    container(icons::icon(
+                        icons::IconKind::Spark,
+                        theme::ACCENT_PHANTOM,
+                        16.0,
+                    ))
+                    .width(Length::Fill)
+                    .center_x(Length::Fill),
+                )
+                .width(Length::Fill)
+                .padding([9, 6])
+                .style(theme::phantom_pill_secondary_button)
+                .on_press_maybe(
+                    (!self.state.is_busy)
+                        .then_some(Message::RunMemoryClean(CleanTrigger::Manual)),
+                ),
+            ]
+            .spacing(8)
+            .width(Length::Fill)
+            .into()
+        };
 
-        container(
-            column![brand, nav, space::vertical(), bottom_card]
-                .spacing(16)
+        let body = container(
+            column![nav, space::vertical(), bottom_ram]
+                .spacing(14)
                 .height(Length::Fill),
         )
-        .width(Length::Fixed(232.0))
+        .width(Length::Fixed(sidebar_w))
         .height(Length::Fill)
-        .padding([18, 14])
-        .style(theme::sidebar_style)
-        .into()
+        .padding(if show_labels { [16, 14] } else { [16, 8] })
+        .clip(true)
+        .style(theme::sidebar_style);
+
+        mouse_area(body)
+            .on_enter(Message::SidebarHoverEnter)
+            .on_exit(Message::SidebarHoverExit)
+            .into()
     }
 
     fn view_right_shell(&self) -> Element<'_, Message> {
@@ -1838,22 +2523,7 @@ impl App {
                 ))
                 .size(12.0)
                 .color(theme::TEXT_MUTED),
-                space::horizontal(),
-                button(text("Panduan").size(12.0))
-                    .padding([7, 13])
-                    .style(theme::phantom_ghost_link)
-                    .on_press(Message::StartTour(0)),
-                row![
-                    container(text("").size(1))
-                        .width(Length::Fixed(7.0))
-                        .height(Length::Fixed(7.0))
-                        .style(theme::fill_bar_style(theme::ACCENT_PHANTOM)),
-                    text("LIVE").size(11.5).color(theme::ACCENT_PHANTOM),
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center),
             ]
-            .spacing(16)
             .align_y(Alignment::Center),
         )
         .width(Length::Fill)
@@ -1862,18 +2532,20 @@ impl App {
 
         let page_view = match self.state.active_page {
             Page::Dashboard => pages::dashboard::view(&self.state),
+            Page::TaskManager => pages::task_manager::view(&self.state),
             Page::Memory => pages::memory::view(&self.state),
             Page::CpuDisplay => pages::cpu_display::view(&self.state),
             Page::PowerBoost => pages::power_boost::view(&self.state),
             Page::SystemTweaks => pages::tweaks::view(&self.state),
             Page::Health => pages::health::view(&self.state),
+            Page::Storage => pages::storage::view(&self.state),
             Page::ActivityAi => pages::activity_ai::view(&self.state),
         };
 
         let page_scroll = scrollable(
             container(page_view)
                 .width(Length::Fill)
-                .padding([8, 32]),
+                .padding([14, 32]),
         )
         .height(Length::Fill)
         .style(theme::dark_scrollable);
@@ -1930,9 +2602,44 @@ impl App {
             self.sync_logs_from_ring();
         }
 
-        // 7. Smooth 20fps progress ring & live telemetry odometer animation
+        // 6b. Refresh live Task Manager process list asynchronously every 2.0s when Processes tab is open
+        if self.state.active_page == Page::TaskManager
+            && self.state.task_manager.active_tab == TaskManagerTab::Processes
+            && !self.task_mgr_inflight
+            && self.last_task_mgr_poll.elapsed() >= Duration::from_secs(2)
+        {
+            tasks.push(self.spawn_task_manager_refresh());
+        }
+
+        // 7. Smooth progress ring & live telemetry odometer animation
         if self.state.progress.visible {
             self.tick_progress_animation();
+        }
+
+        // 8. Smooth staggered top-to-bottom page entrance animation (~385ms, then 0 CPU cost)
+        if self.state.page_anim_t < 1.0 {
+            self.state.page_anim_t = (self.state.page_anim_t + 0.042).min(1.0);
+        }
+
+        // 9. Smooth auto-collapsing sidebar (opens on hover, waits 5s after mouse leaves)
+        if let Some(deadline) = self.state.sidebar_collapse_deadline {
+            if Instant::now() >= deadline {
+                self.state.sidebar_collapse_deadline = None;
+            }
+        }
+        let sidebar_target = if self.state.sidebar_hovered || self.state.sidebar_collapse_deadline.is_some() {
+            1.0_f32
+        } else {
+            0.0_f32
+        };
+        if (self.state.sidebar_width_t - sidebar_target).abs() > 0.005 {
+            if self.state.sidebar_width_t < sidebar_target {
+                self.state.sidebar_width_t = (self.state.sidebar_width_t + 0.14).min(1.0);
+            } else {
+                self.state.sidebar_width_t = (self.state.sidebar_width_t - 0.11).max(0.0);
+            }
+        } else {
+            self.state.sidebar_width_t = sidebar_target;
         }
 
         if tasks.is_empty() {
@@ -1985,10 +2692,10 @@ impl App {
                 tasks.push(self.update(Message::ApplyProfile(PowerProfile::BatteryEco)));
                 if self.state.memory_form.use_toast {
                     tasks.push(self.show_toast(
-                        "ATunnerCode • Charger Dicabut",
-                        "Otomatis beralih ke Hemat Baterai",
-                        "Menjaga suhu & umur sel baterai.",
-                        theme::ACCENT_GREEN,
+                        "ATunnerCode",
+                        "Mode Hemat Baterai aktif",
+                        "",
+                        theme::ACCENT_PHANTOM,
                     ));
                 }
             } else {
@@ -2001,10 +2708,10 @@ impl App {
                     tasks.push(self.update(Message::ApplyProfile(ac_prof)));
                     if self.state.memory_form.use_toast {
                         tasks.push(self.show_toast(
-                            "ATunnerCode • Charger Terhubung",
-                            &format!("Kembali ke mode {}", ac_prof.display_label()),
-                            "Daya AC aktif.",
-                            theme::ACCENT_BLUE,
+                            "ATunnerCode",
+                            &format!("Mode {} aktif", ac_prof.display_label()),
+                            "",
+                            theme::ACCENT_PHANTOM,
                         ));
                     }
                 }
@@ -2034,23 +2741,20 @@ impl App {
                 {
                     self.state.last_battery_alert_instant = Some(Instant::now());
                     tasks.push(self.show_toast(
-                        "ATunnerCode • Battery Care",
-                        &format!(
-                            "Baterai mencapai {}% (Batas {}%)",
-                            snap.battery_percent, self.state.settings.battery_care_stop_pct
-                        ),
-                        "Cabut charger atau gunakan Charge Threshold untuk menjaga umur sel.",
-                        theme::ACCENT_GREEN,
+                        "ATunnerCode",
+                        &format!("Baterai mencapai {}%", snap.battery_percent),
+                        "",
+                        theme::ACCENT_PHANTOM,
                     ));
                 } else if !snap.is_on_ac
                     && snap.battery_percent <= self.state.settings.battery_care_start_pct
                 {
                     self.state.last_battery_alert_instant = Some(Instant::now());
                     tasks.push(self.show_toast(
-                        "ATunnerCode • Battery Care",
+                        "ATunnerCode",
                         &format!("Baterai tersisa {}%", snap.battery_percent),
-                        "Segera colok charger agar sel baterai tidak stres di bawah batas aman.",
-                        theme::ACCENT_AMBER,
+                        "",
+                        theme::ACCENT_PHANTOM,
                     ));
                 }
             }
@@ -2225,17 +2929,17 @@ impl App {
         let p = &mut self.state.progress;
         p.anim_tick = p.anim_tick.wrapping_add(1);
 
-        // Smoothly glide displayed telemetry toward live readings (satisfying 60fps odometer)
-        let alpha = 0.12_f64;
+        // Smoothly glide displayed telemetry toward live readings (30fps odometer)
+        let alpha = 0.22_f64;
         p.display_ram_gb += (snap.memory.used_gb() - p.display_ram_gb) * alpha;
-        p.display_ram_pct += (snap.memory.load_percent as f32 - p.display_ram_pct) * 0.12;
-        p.display_cpu_load += (snap.load_percent as f32 - p.display_cpu_load) * 0.12;
-        p.display_ghz += (snap.current_ghz() as f32 - p.display_ghz) * 0.12;
-        p.display_watts += (snap.power_draw_watts as f32 - p.display_watts) * 0.12;
+        p.display_ram_pct += (snap.memory.load_percent as f32 - p.display_ram_pct) * 0.22;
+        p.display_cpu_load += (snap.load_percent as f32 - p.display_cpu_load) * 0.22;
+        p.display_ghz += (snap.current_ghz() as f32 - p.display_ghz) * 0.22;
+        p.display_watts += (snap.power_draw_watts as f32 - p.display_watts) * 0.22;
         if let Some(live_t) = snap.temp_celsius {
             let target_t = live_t as f32;
             p.display_temp_c = Some(match p.display_temp_c {
-                Some(cur) => cur + (target_t - cur) * 0.12,
+                Some(cur) => cur + (target_t - cur) * 0.22,
                 None => target_t,
             });
         }
@@ -2245,8 +2949,8 @@ impl App {
                 p.visible = false;
             }
             OverlayPhase::CurtainUp => {
-                // Solid #000000 rises smoothly bottom -> top (~380ms @ 60fps)
-                p.curtain_t = (p.curtain_t + 0.042).min(1.0);
+                // Solid #000000 rises smoothly bottom -> top (~360ms @ 30fps)
+                p.curtain_t = (p.curtain_t + 0.085).min(1.0);
                 if p.curtain_t >= 1.0 {
                     p.phase = OverlayPhase::Running;
                     p.phase_ticks = 0;
@@ -2259,48 +2963,40 @@ impl App {
                     p.finished = true;
                 }
 
-                // Minimum 8.0s (500 ticks @ 16ms) organic staged progression:
+                // Minimum 8.0s (242 ticks @ 33ms) organic staged progression:
                 // 1% -> 35% (pause) -> 66% (pause) -> 89% (pause) -> 100%
                 p.phase_ticks = p.phase_ticks.saturating_add(1);
                 let t = p.phase_ticks as f32;
 
-                let staged_target = if t < 112.0 {
-                    // Stage 1 (0.0s - 1.8s): smooth glide 1% -> 35%
-                    let u = (t / 112.0).clamp(0.0, 1.0);
+                let staged_target = if t < 54.0 {
+                    let u = (t / 54.0).clamp(0.0, 1.0);
                     let eased = 1.0 - (1.0 - u).powi(3);
                     1.0 + 34.0 * eased
-                } else if t < 148.0 {
-                    // Brief natural hold at 35% (~0.58s)
+                } else if t < 72.0 {
                     35.0
-                } else if t < 260.0 {
-                    // Stage 2 (2.4s - 4.2s): smooth glide 35% -> 66%
-                    let u = ((t - 148.0) / 112.0).clamp(0.0, 1.0);
+                } else if t < 126.0 {
+                    let u = ((t - 72.0) / 54.0).clamp(0.0, 1.0);
                     let eased = 1.0 - (1.0 - u).powi(3);
                     35.0 + 31.0 * eased
-                } else if t < 296.0 {
-                    // Brief natural hold at 66% (~0.58s)
+                } else if t < 144.0 {
                     66.0
-                } else if t < 408.0 {
-                    // Stage 3 (4.7s - 6.5s): smooth glide 66% -> 89%
-                    let u = ((t - 296.0) / 112.0).clamp(0.0, 1.0);
+                } else if t < 198.0 {
+                    let u = ((t - 144.0) / 54.0).clamp(0.0, 1.0);
                     let eased = 1.0 - (1.0 - u).powi(3);
                     66.0 + 23.0 * eased
-                } else if t < 440.0 {
-                    // Brief natural hold at 89% (~0.51s)
+                } else if t < 214.0 {
                     89.0
                 } else if p.finished {
-                    // Stage 4 (7.0s - 8.0s): smooth glide 89% -> 100%
-                    let u = ((t - 440.0) / 60.0).clamp(0.0, 1.0);
+                    let u = ((t - 214.0) / 28.0).clamp(0.0, 1.0);
                     let eased = 1.0 - (1.0 - u).powi(2);
                     89.0 + 11.0 * eased
                 } else {
-                    // If backend task genuinely takes > 8s, wait gracefully at 94% until done
                     94.0
                 };
 
                 p.display_percent = staged_target.clamp(1.0, 100.0);
 
-                if p.finished && p.phase_ticks >= 500 && p.display_percent >= 99.8 {
+                if p.finished && p.phase_ticks >= 242 && p.display_percent >= 99.8 {
                     p.display_percent = 100.0;
                     p.phase = OverlayPhase::Checkmark;
                     p.check_t = 0.0;
@@ -2309,17 +3005,17 @@ impl App {
             }
             OverlayPhase::Checkmark => {
                 // Draw checkmark smoothly (~300ms), then hold cleanly (~850ms) before dropping curtain
-                p.check_t = (p.check_t + 0.055).min(1.0);
+                p.check_t = (p.check_t + 0.11).min(1.0);
                 p.phase_ticks = p.phase_ticks.saturating_add(1);
-                if p.phase_ticks >= 72 && !self.state.is_busy {
+                if p.phase_ticks >= 36 && !self.state.is_busy {
                     p.phase = OverlayPhase::CurtainDown;
                     p.curtain_t = 1.0;
                     p.phase_ticks = 0;
                 }
             }
             OverlayPhase::CurtainDown => {
-                // Solid #000000 glides smoothly back down top -> bottom (~380ms @ 60fps)
-                p.curtain_t = (p.curtain_t - 0.042).max(0.0);
+                // Solid #000000 glides smoothly back down top -> bottom (~360ms @ 30fps)
+                p.curtain_t = (p.curtain_t - 0.085).max(0.0);
                 if p.curtain_t <= 0.0 {
                     p.phase = OverlayPhase::Hidden;
                     p.visible = false;
@@ -2442,6 +3138,109 @@ impl App {
         self.state.settings = s;
     }
 
+    fn spawn_task_manager_refresh(&mut self) -> Task<Message> {
+        if self.task_mgr_inflight {
+            return Task::none();
+        }
+        self.task_mgr_inflight = true;
+        self.last_task_mgr_poll = Instant::now();
+        let sampler = Arc::clone(&self.process_sampler);
+        let extracted = Arc::clone(&self.extracted_icons);
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    let snap = {
+                        let mut guard = sampler.lock().unwrap_or_else(|p| p.into_inner());
+                        guard.sample()
+                    };
+                    // Extract 16x16 app icons ONLY once per unique exe_path (off the UI thread).
+                    let mut new_icons = Vec::new();
+                    let mut seen = extracted.lock().unwrap_or_else(|p| p.into_inner());
+                    for proc in &snap.processes {
+                        if let Some(ref path) = proc.exe_path {
+                            let key = path.to_ascii_lowercase();
+                            if seen.insert(key.clone()) {
+                                new_icons.push((key, extract_exe_icon_rgba(path)));
+                            }
+                        }
+                    }
+                    (snap, new_icons)
+                })
+                .await
+                .unwrap_or_else(|_| {
+                    (
+                        atunner_sys_win::process_win::ProcessSnapshot {
+                            processes: Vec::new(),
+                            total_disk_mbs: 0.0,
+                        },
+                        Vec::new(),
+                    )
+                })
+            },
+            |(snap, icons)| Message::TaskManagerSnapshotLoaded(snap, icons),
+        )
+    }
+
+    fn spawn_startup_apps_scan(&self) -> Task<Message> {
+        let extracted = Arc::clone(&self.extracted_icons);
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    let apps = list_startup_apps();
+                    let mut new_icons = Vec::new();
+                    let mut seen = extracted.lock().unwrap_or_else(|p| p.into_inner());
+                    for app in &apps {
+                        if let Some(path) = pages::task_manager::extract_exe_from_command(&app.command) {
+                            let key = path.to_ascii_lowercase();
+                            if seen.insert(key.clone()) {
+                                new_icons.push((key, extract_exe_icon_rgba(&path)));
+                            }
+                        }
+                    }
+                    (apps, new_icons)
+                })
+                .await
+                .unwrap_or_default()
+            },
+            |(apps, icons)| Message::StartupAppsLoaded(apps, icons),
+        )
+    }
+
+    fn selected_task_manager_exe_path(&self) -> Option<String> {
+        let tm = &self.state.task_manager;
+        if let Some(pid) = tm.selected_pid {
+            return tm
+                .processes
+                .iter()
+                .find(|p| p.pid == pid)
+                .and_then(|p| p.exe_path.clone());
+        }
+        if let Some(ref key) = tm.selected_key {
+            return tm
+                .processes
+                .iter()
+                .filter(|p| &p.exe_key == key)
+                .find_map(|p| p.exe_path.clone());
+        }
+        None
+    }
+
+    fn selected_task_manager_pids(&self) -> Vec<u32> {
+        let tm = &self.state.task_manager;
+        if let Some(pid) = tm.selected_pid {
+            return vec![pid];
+        }
+        if let Some(ref key) = tm.selected_key {
+            return tm
+                .processes
+                .iter()
+                .filter(|p| &p.exe_key == key)
+                .map(|p| p.pid)
+                .collect();
+        }
+        Vec::new()
+    }
+
     fn refresh_screen_time_state(&mut self) {
         self.state.screen_time_today = self.service.screen_time_today();
         self.state.screen_time_7d = self.service.screen_time_7d_summary();
@@ -2458,11 +3257,14 @@ impl App {
 }
 
 fn open_main_window() -> (window::Id, Task<window::Id>) {
+    let (rgba, w, h) = crate::tray::app_icon_rgba();
+    let app_icon = window::icon::from_rgba(rgba, w, h).ok();
     window::open(window::Settings {
         size: Size::new(1160.0, 760.0),
         min_size: Some(Size::new(960.0, 640.0)),
         position: window::Position::Centered,
         exit_on_close_request: false,
+        icon: app_icon,
         ..Default::default()
     })
 }
@@ -2541,6 +3343,45 @@ fn spawn_health_scan(service: Arc<AppService>) -> Task<Message> {
         },
         Message::HealthLoaded,
     )
+}
+
+fn spawn_junk_scan() -> Task<Message> {
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(scan_all_junk)
+                .await
+                .unwrap_or_default()
+        },
+        Message::JunkScanned,
+    )
+}
+
+fn spawn_storage_scan(path: String) -> Task<Message> {
+        let res = atunner_sys_win::storage_win::StorageScanResult {
+            root: atunner_sys_win::storage_win::StorageNode {
+                name: String::new(),
+                path: String::new(),
+                is_dir: true,
+                bytes: 0,
+                file_count: 0,
+                dir_count: 0,
+                modified_unix: 0,
+                children: Vec::new(),
+            },
+            largest_files: Vec::new(),
+            extensions: Vec::new(),
+            elapsed_secs: 0.0,
+        };
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    scan_storage_path(std::path::Path::new(&path), None)
+                })
+                .await
+                .unwrap_or(res)
+            },
+            Message::StorageScanFinished,
+        )
 }
 
 fn spawn_update_check(service: Arc<AppService>) -> Task<Message> {

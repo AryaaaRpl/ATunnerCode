@@ -2,6 +2,7 @@
 //! Zero monospace text dumps, equal-height visual cards, strict 3-color matte, zero shadows.
 
 use atunner_core::health::ThermalStatusLevel;
+use atunner_sys_win::junk_win::{format_size_bytes, JunkCategory};
 use iced::widget::{button, column, container, row, space, text, text_input, toggler};
 use iced::{Alignment, Element, Length};
 
@@ -14,13 +15,33 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
     let rep = state.health_report.as_ref();
 
     // 1. Borderless Hero Health Score + Action Pills directly on #000000
-    let (score_num, score_ratio, temp_mb_label) = match rep {
-        Some(r) => (
-            format!("{}", r.score),
-            (r.score as f32 / 100.0).clamp(0.0, 1.0),
-            format!("Bersihkan Temp ({:.0} MB)", r.temp_junk_mb),
-        ),
-        None => ("--".into(), 0.0, "Bersihkan Temp".into()),
+    let jc = &state.junk_cleaner;
+    let selected_bytes: u64 = jc
+        .scan
+        .as_ref()
+        .map(|s| {
+            JunkCategory::ALL
+                .iter()
+                .filter(|c| jc.selected.contains(c))
+                .map(|c| s.bytes_for(*c))
+                .sum()
+        })
+        .unwrap_or(0);
+
+    let (score_num, score_ratio, clean_btn_label) = match rep {
+        Some(r) => {
+            let lbl = if jc.scan.is_some() {
+                format!("Bersihkan Sampah ({})", format_size_bytes(selected_bytes))
+            } else {
+                format!("Bersihkan Temp ({:.0} MB)", r.temp_junk_mb)
+            };
+            (
+                format!("{}", r.score),
+                (r.score as f32 / 100.0).clamp(0.0, 1.0),
+                lbl,
+            )
+        }
+        None => ("--".into(), 0.0, "Bersihkan Sampah".into()),
     };
 
     let hero_left = row![
@@ -45,21 +66,22 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
     .align_y(Alignment::Center)
     .width(Length::Fill);
 
+    let can_clean_junk = !state.is_busy && !jc.selected.is_empty();
     let hero_actions = row![
-        button(text(temp_mb_label).size(12.5).font(FONT_BOLD))
-            .padding([12, 18])
+        button(text(clean_btn_label).size(common::BTN_TEXT_SIZE).font(FONT_BOLD))
+            .padding(common::BTN_SECONDARY_PAD)
             .style(theme::phantom_pill_secondary_button)
-            .on_press_maybe((!state.is_busy).then_some(Message::CleanTemp)),
+            .on_press_maybe(can_clean_junk.then_some(Message::CleanSelectedJunk)),
         button(
             text(if state.health_loading {
                 "Memindai..."
             } else {
                 "Pindai Ulang"
             })
-            .size(13.0)
+            .size(common::BTN_TEXT_SIZE)
             .font(FONT_BOLD),
         )
-        .padding([12, 24])
+        .padding(common::BTN_PRIMARY_PAD)
         .style(theme::phantom_pill_primary_button)
         .on_press_maybe(
             (!state.is_busy && !state.health_loading).then_some(Message::RefreshHealth(true)),
@@ -169,7 +191,7 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
     // 4. Clean Borderless Service Transparency Audit directly on #000000
     let mut audit_section = column![
         text("Transparansi Service")
-            .size(16.0)
+            .size(common::SECTION_TITLE_SIZE)
             .font(FONT_BOLD)
             .color(theme::TEXT_PRIMARY),
     ]
@@ -211,9 +233,151 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
         );
     }
 
-    column![hero_col, kpi_grid, batt_care_surface, audit_section]
-        .spacing(24)
+    let junk_card = build_deep_junk_card(state);
+
+    let mut sections: Vec<Element<'_, Message>> =
+        vec![hero_col.into(), kpi_grid.into(), junk_card];
+    if state.telemetry.has_battery {
+        sections.push(batt_care_surface.into());
+    }
+    sections.push(audit_section.into());
+    common::stagger_column(state.page_anim_t, sections)
+}
+
+fn build_deep_junk_card(state: &UiState) -> Element<'_, Message> {
+    let jc = &state.junk_cleaner;
+    let total_found_txt = if jc.scanning {
+        "Memindai...".to_string()
+    } else if let Some(ref scan) = jc.scan {
+        format_size_bytes(scan.total_bytes)
+    } else {
+        "--".to_string()
+    };
+
+    let selected_bytes: u64 = jc
+        .scan
+        .as_ref()
+        .map(|s| {
+            JunkCategory::ALL
+                .iter()
+                .filter(|c| jc.selected.contains(c))
+                .map(|c| s.bytes_for(*c))
+                .sum()
+        })
+        .unwrap_or(0);
+
+    let header = row![
+        column![
+            row![
+                text("Pembersih Sampah & Cache")
+                    .size(common::SECTION_TITLE_SIZE)
+                    .font(FONT_BOLD)
+                    .color(theme::TEXT_PRIMARY),
+                container(
+                    text(total_found_txt)
+                        .size(11.5)
+                        .font(FONT_MONO_BOLD)
+                        .color(theme::ACCENT_PHANTOM),
+                )
+                .padding([4, 10])
+                .style(theme::phantom_accent_pill_style),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        ]
+        .width(Length::Fill),
+        row![
+            button(
+                text(if jc.scanning { "Memindai..." } else { "Pindai" })
+                    .size(12.0)
+                    .font(FONT_BOLD),
+            )
+            .padding([9, 15])
+            .style(theme::phantom_pill_secondary_button)
+            .on_press_maybe((!jc.scanning && !state.is_busy).then_some(Message::ScanJunk)),
+            button(
+                text(if jc.scan.is_some() && selected_bytes > 0 {
+                    format!("Bersihkan ({})", format_size_bytes(selected_bytes))
+                } else {
+                    "Bersihkan Terpilih".to_string()
+                })
+                .size(12.0)
+                .font(FONT_BOLD),
+            )
+            .padding([9, 16])
+            .style(theme::phantom_pill_primary_button)
+            .on_press_maybe(
+                (!state.is_busy && !jc.selected.is_empty()).then_some(Message::CleanSelectedJunk),
+            ),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center),
+    ]
+    .spacing(16)
+    .align_y(Alignment::Center);
+
+    let mut rows = column![header, common::divider()]
+        .spacing(12)
+        .width(Length::Fill);
+
+    for (idx, &cat) in JunkCategory::ALL.iter().enumerate() {
+        let checked = jc.selected.contains(&cat);
+        let size_txt = if jc.scanning && jc.scan.is_none() {
+            "...".to_string()
+        } else if let Some(ref scan) = jc.scan {
+            format_size_bytes(scan.bytes_for(cat))
+        } else {
+            "--".to_string()
+        };
+        let bytes_val = jc.scan.as_ref().map(|s| s.bytes_for(cat)).unwrap_or(0);
+
+        let item_row = row![
+            toggler(checked)
+                .on_toggle(move |v| Message::ToggleJunkCategory(cat, v))
+                .size(19.0)
+                .style(theme::dark_toggler),
+            column![
+                text(cat.title())
+                    .size(13.0)
+                    .font(FONT_BOLD)
+                    .color(theme::TEXT_PRIMARY),
+                text(cat.description())
+                    .size(11.4)
+                    .color(theme::TEXT_SECONDARY),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+            text(size_txt)
+                .size(12.5)
+                .font(FONT_MONO_BOLD)
+                .color(if bytes_val >= 10 * 1_048_576 && checked {
+                    theme::ACCENT_PHANTOM
+                } else {
+                    theme::TEXT_SECONDARY
+                }),
+        ]
+        .spacing(14)
+        .align_y(Alignment::Center)
+        .width(Length::Fill);
+
+        rows = rows.push(item_row);
+        if idx + 1 < JunkCategory::ALL.len() {
+            rows = rows.push(common::divider());
+        }
+    }
+
+    if let Some(ref summary) = jc.last_cleaned_summary {
+        rows = rows.push(
+            text(summary)
+                .size(11.8)
+                .color(theme::ACCENT_PHANTOM),
+        );
+    }
+
+    container(rows)
         .width(Length::Fill)
+        .padding(common::CARD_PAD)
+        .style(theme::phantom_surface_style)
         .into()
 }
 

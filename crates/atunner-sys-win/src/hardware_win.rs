@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use atunner_core::error::Result;
-use atunner_core::hardware::{classify_chip, HardwareProfile};
+use atunner_core::hardware::{classify_chip, sanitize_oem_name, HardwareProfile};
 use atunner_core::ports::{
     BatteryHealth, HardwareBackend, MemoryBackend, OsHygiene, RegHive, StorageHealth,
 };
@@ -42,30 +42,82 @@ impl WinHardwareBackend {
     }
 
     fn temp_dirs() -> Vec<PathBuf> {
-        let mut dirs = vec![std::env::temp_dir()];
+        let user_temp = std::env::temp_dir();
         let win_dir = std::env::var("SystemRoot")
             .or_else(|_| std::env::var("WINDIR"))
             .unwrap_or_else(|_| r"C:\Windows".into());
-        dirs.push(PathBuf::from(win_dir).join("Temp"));
+        let win_temp = PathBuf::from(win_dir).join("Temp");
+        let mut dirs = vec![user_temp.clone()];
+        if !win_temp
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&user_temp.to_string_lossy())
+        {
+            dirs.push(win_temp);
+        }
         dirs
     }
 
-    fn dir_top_level_bytes(dir: &Path) -> u64 {
+    fn dir_recursive_bytes(dir: &Path, depth: usize, visited: &mut usize) -> u64 {
+        const MAX_DEPTH: usize = 8;
+        const MAX_ENTRIES: usize = 25_000;
+        if depth > MAX_DEPTH || *visited >= MAX_ENTRIES {
+            return 0;
+        }
         let Ok(entries) = fs::read_dir(dir) else {
             return 0;
         };
         let mut sum = 0u64;
-        for (checked, entry) in entries.flatten().enumerate() {
-            if checked > 1500 {
+        for entry in entries.flatten() {
+            if *visited >= MAX_ENTRIES {
                 break;
             }
-            if let Ok(meta) = entry.metadata() {
-                if meta.is_file() {
-                    sum = sum.saturating_add(meta.len());
-                }
+            *visited += 1;
+            let path = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_file() {
+                sum = sum.saturating_add(meta.len());
+            } else if meta.is_dir() {
+                sum = sum.saturating_add(Self::dir_recursive_bytes(&path, depth + 1, visited));
             }
         }
         sum
+    }
+
+    fn clean_dir_recursive(dir: &Path, depth: usize, remove_self: bool) -> u64 {
+        const MAX_DEPTH: usize = 8;
+        if depth > MAX_DEPTH {
+            return 0;
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
+            return 0;
+        };
+        let mut freed = 0u64;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_file() {
+                let len = meta.len();
+                if fs::remove_file(&path).is_ok() {
+                    freed = freed.saturating_add(len);
+                }
+            } else if meta.is_dir() {
+                freed = freed.saturating_add(Self::clean_dir_recursive(&path, depth + 1, true));
+            }
+        }
+        if remove_self {
+            let _ = fs::remove_dir(dir);
+        }
+        freed
     }
 }
 
@@ -79,25 +131,29 @@ impl HardwareBackend for WinHardwareBackend {
             .map(|s| (s.total_gb() * 10.0).round() / 10.0)
             .unwrap_or(8.0);
 
-        let manufacturer = reg_read_string(
-            RegHive::LocalMachine,
-            r"HARDWARE\DESCRIPTION\System\BIOS",
-            "SystemManufacturer",
-        )
-        .ok()
-        .flatten()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "Unknown".into());
+        let manufacturer = sanitize_oem_name(
+            &reg_read_string(
+                RegHive::LocalMachine,
+                r"HARDWARE\DESCRIPTION\System\BIOS",
+                "SystemManufacturer",
+            )
+            .ok()
+            .flatten()
+            .unwrap_or_default(),
+            "Custom",
+        );
 
-        let model = reg_read_string(
-            RegHive::LocalMachine,
-            r"HARDWARE\DESCRIPTION\System\BIOS",
-            "SystemProductName",
-        )
-        .ok()
-        .flatten()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "Laptop".into());
+        let model = sanitize_oem_name(
+            &reg_read_string(
+                RegHive::LocalMachine,
+                r"HARDWARE\DESCRIPTION\System\BIOS",
+                "SystemProductName",
+            )
+            .ok()
+            .flatten()
+            .unwrap_or_default(),
+            "Windows PC",
+        );
 
         let bios_version = reg_read_string(
             RegHive::LocalMachine,
@@ -252,9 +308,10 @@ impl HardwareBackend for WinHardwareBackend {
         let uptime_ms = unsafe { GetTickCount64() };
         let uptime_days = uptime_ms as f64 / 86_400_000.0;
 
+        let mut visited = 0usize;
         let temp_bytes: u64 = Self::temp_dirs()
             .iter()
-            .map(|d| Self::dir_top_level_bytes(d))
+            .map(|d| Self::dir_recursive_bytes(d, 0, &mut visited))
             .sum();
 
         let reboot_required = reg_key_exists(
@@ -272,20 +329,7 @@ impl HardwareBackend for WinHardwareBackend {
     fn clean_temp_folders(&self) -> Result<f64> {
         let mut freed = 0u64;
         for dir in Self::temp_dirs() {
-            let Ok(entries) = fs::read_dir(&dir) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if let Ok(meta) = entry.metadata() {
-                    if meta.is_file() {
-                        let len = meta.len();
-                        if fs::remove_file(&path).is_ok() {
-                            freed = freed.saturating_add(len);
-                        }
-                    }
-                }
-            }
+            freed = freed.saturating_add(Self::clean_dir_recursive(&dir, 0, false));
         }
         Ok(freed as f64 / 1_048_576.0)
     }

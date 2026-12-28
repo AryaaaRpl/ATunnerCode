@@ -16,26 +16,20 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
         "Jalankan otomatis saat login Windows"
     };
 
-    // 1. Borderless Hero Header + Action Pills
+    // 1. Clean Hero Header + Action Pills
     let header = row![
-        column![
-            text("Optimasi OS")
-                .size(26.0)
-                .font(FONT_BOLD)
-                .color(theme::TEXT_PRIMARY),
-            text("Snapshot otomatis • Dapat dikembalikan kapan saja")
-                .size(12.5)
-                .color(theme::TEXT_SECONDARY),
-        ]
-        .spacing(4)
-        .width(Length::Fill),
+        text("Optimasi OS")
+            .size(common::PAGE_TITLE_SIZE)
+            .font(FONT_BOLD)
+            .color(theme::TEXT_PRIMARY)
+            .width(Length::Fill),
         row![
-            button(text("Kembalikan Default").size(12.5).font(FONT_BOLD))
-                .padding([12, 18])
+            button(text("Kembalikan Default").size(common::BTN_TEXT_SIZE).font(FONT_BOLD))
+                .padding(common::BTN_SECONDARY_PAD)
                 .style(theme::phantom_pill_secondary_button)
                 .on_press_maybe((!state.is_busy).then_some(Message::RestoreDefaults)),
-            button(text("Terapkan Optimasi").size(13.0).font(FONT_BOLD))
-                .padding([12, 22])
+            button(text("Terapkan Optimasi").size(common::BTN_TEXT_SIZE).font(FONT_BOLD))
+                .padding(common::BTN_PRIMARY_PAD)
                 .style(theme::phantom_pill_primary_button)
                 .on_press_maybe((!state.is_busy).then_some(Message::ApplyTweaks)),
         ]
@@ -47,45 +41,45 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
 
     // 2. Single Clean Surface for OS & Network Tweaks
     let tweaks_surface = common::group_card(
-        "Service & Jaringan",
+        "Layanan & Jaringan",
         column![
             common::toggle_row(
-                "Matikan Telemetry (DiagTrack)",
-                "Hentikan diagnostik Windows di background",
+                "Nonaktifkan Telemetri (DiagTrack)",
+                "Menghentikan pengiriman data diagnostik Windows di latar belakang",
                 f.disable_telemetry,
                 |v| Message::TweaksChanged(TweaksField::Telemetry(v)),
                 false,
             ),
             common::toggle_row(
-                "Matikan SysMain (Superfetch)",
-                "Kurangi baca/tulis SSD & RAM background",
+                "Nonaktifkan SysMain (Superfetch)",
+                "Mengurangi aktivitas baca/tulis penyimpanan dan memori di latar belakang",
                 f.disable_sysmain,
                 |v| Message::TweaksChanged(TweaksField::SysMain(v)),
                 false,
             ),
             common::toggle_row(
-                "Matikan Power Throttling",
-                "Cegah limitasi performa aplikasi background",
+                "Nonaktifkan Power Throttling",
+                "Mencegah Windows membatasi performa aplikasi yang berjalan di latar belakang",
                 f.disable_power_throttling,
                 |v| Message::TweaksChanged(TweaksField::PowerThrottling(v)),
                 false,
             ),
             common::toggle_row(
                 "Optimasi Latensi Jaringan",
-                "TCPNoDelay & Auto-Tuning level 4",
+                "Mempercepat respons koneksi jaringan untuk aktivitas daring dan gim",
                 f.optimize_tcp_nagle,
                 |v| Message::TweaksChanged(TweaksField::TcpNagle(v)),
                 false,
             ),
             common::toggle_row(
                 "Windows Game Mode",
-                "Prioritas CPU/GPU untuk aplikasi aktif",
+                "Memprioritaskan sumber daya prosesor dan grafis untuk aplikasi yang aktif",
                 f.enable_game_mode,
                 |v| Message::TweaksChanged(TweaksField::GameMode(v)),
                 false,
             ),
             common::toggle_row(
-                "Auto-Run on Startup",
+                "Jalankan Saat Startup",
                 auto_start_desc,
                 f.auto_start_windows,
                 Message::ToggleAutoStart,
@@ -99,19 +93,19 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
     // 3. Borderless App Behavior Section directly on #000000
     let behavior_section = column![
         text("Aplikasi")
-            .size(16.0)
+            .size(common::SECTION_TITLE_SIZE)
             .font(FONT_BOLD)
             .color(theme::TEXT_PRIMARY),
         common::toggle_row(
             "Minimalkan ke System Tray",
-            "Tombol tutup menyembunyikan jendela ke tray",
+            "Menyembunyikan aplikasi ke area notifikasi saat tombol tutup ditekan",
             state.settings.minimize_to_tray,
             Message::ToggleMinimizeToTray,
             false,
         ),
         common::toggle_row(
-            "Cek Update Saat Startup",
-            "Periksa rilis GitHub maksimal 1x per hari",
+            "Periksa Pembaruan Otomatis",
+            "Memeriksa ketersediaan versi terbaru saat aplikasi dibuka",
             state.settings.check_updates_on_startup,
             Message::ToggleCheckUpdates,
             true,
@@ -120,8 +114,8 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
     .spacing(12)
     .width(Length::Fill);
 
-    column![header, tweaks_surface, behavior_section]
-        .spacing(24)
-        .width(Length::Fill)
-        .into()
+    common::stagger_column(
+        state.page_anim_t,
+        vec![header.into(), tweaks_surface, behavior_section.into()],
+    )
 }

@@ -16,26 +16,21 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
     } else {
         format!("CPU ({}) & iGPU", hw.platform_class)
     };
-    let subtitle = format!("Max {:.1} GHz • Native PowerProf", hw.max_turbo_ghz());
 
-    // 1. Borderless Hero Header + Action Pills
+    // 1. Clean Hero Header + Action Pills
     let header = row![
-        column![
-            text(cpu_title)
-                .size(26.0)
-                .font(FONT_BOLD)
-                .color(theme::TEXT_PRIMARY),
-            text(subtitle).size(12.8).color(theme::TEXT_SECONDARY),
-        ]
-        .spacing(5)
-        .width(Length::Fill),
+        text(cpu_title)
+            .size(common::PAGE_TITLE_SIZE)
+            .font(FONT_BOLD)
+            .color(theme::TEXT_PRIMARY)
+            .width(Length::Fill),
         row![
-            button(text("Kalibrasi 15 Detik").size(12.5).font(FONT_BOLD))
-                .padding([12, 18])
+            button(text("Kalibrasi 15 Detik").size(common::BTN_TEXT_SIZE).font(FONT_BOLD))
+                .padding(common::BTN_SECONDARY_PAD)
                 .style(theme::phantom_pill_secondary_button)
                 .on_press_maybe((!state.is_busy).then_some(Message::StartCalibration)),
-            button(text("Terapkan CPU & iGPU").size(13.0).font(FONT_BOLD))
-                .padding([12, 22])
+            button(text("Terapkan").size(common::BTN_TEXT_SIZE).font(FONT_BOLD))
+                .padding(common::BTN_PRIMARY_PAD)
                 .style(theme::phantom_pill_primary_button)
                 .on_press_maybe((!state.is_busy).then_some(Message::ApplyCustomAc)),
         ]
@@ -47,7 +42,10 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
 
     // 2. Single Clean Tuning Surface
     let boost_row = row![
-        common::setting_label("Mode Turbo Boost", "Agresivitas clock prosesor"),
+        common::setting_label(
+            "Mode Turbo Boost",
+            "Mengatur peningkatan kecepatan otomatis prosesor saat beban tinggi",
+        ),
         pick_list(BoostModeOption::ALL, Some(f.boost_mode), |opt| {
             Message::CpuChanged(CpuField::BoostMode(opt))
         })
@@ -60,7 +58,10 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
     .align_y(Alignment::Center);
 
     let epp_row = row![
-        common::setting_label("SpeedShift / CPPC EPP", "0 = ngebut • 100 = hemat"),
+        common::setting_label(
+            "Prioritas Performa (EPP)",
+            "Nilai rendah untuk performa maksimal, nilai tinggi untuk efisiensi daya",
+        ),
         row![
             slider(0..=100, f.epp_val, |v| {
                 Message::CpuChanged(CpuField::Epp(v))
@@ -80,7 +81,10 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
     .align_y(Alignment::Center);
 
     let min_row = row![
-        common::setting_label("Minimal CPU (%)", "Default 5% • 100% untuk OC"),
+        common::setting_label(
+            "Batas Minimum CPU (%)",
+            "Kecepatan terendah prosesor saat sistem tidak sibuk (standar 5%)",
+        ),
         text_input("5", &f.min_cpu_text)
             .on_input(|v| Message::CpuChanged(CpuField::MinCpu(v)))
             .width(Length::Fixed(96.0))
@@ -91,7 +95,10 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
     .align_y(Alignment::Center);
 
     let max_row = row![
-        common::setting_label("Maksimal CPU (%)", "100% Turbo penuh • 85–95% lebih adem"),
+        common::setting_label(
+            "Batas Maksimum CPU (%)",
+            "Kecepatan tertinggi prosesor (85–95% membantu menjaga suhu lebih rendah)",
+        ),
         text_input("100", &f.max_cpu_text)
             .on_input(|v| Message::CpuChanged(CpuField::MaxCpu(v)))
             .width(Length::Fixed(96.0))
@@ -102,7 +109,10 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
     .align_y(Alignment::Center);
 
     let igpu_row = row![
-        common::setting_label("Manajemen Daya iGPU", "Prioritas grafis terintegrasi"),
+        common::setting_label(
+            "Manajemen Daya Grafis (iGPU)",
+            "Mengatur keseimbangan daya dan performa grafis terintegrasi",
+        ),
         pick_list(IgpuModeOption::ALL, Some(f.igpu_mode), |opt| {
             Message::CpuChanged(CpuField::IgpuMode(opt))
         })
@@ -113,12 +123,6 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
     ]
     .spacing(16)
     .align_y(Alignment::Center);
-
-    let ceiling_note = if state.settings.thermal_ceiling_watts >= 12 {
-        format!("Thermal Ceiling: {}W", state.settings.thermal_ceiling_watts)
-    } else {
-        "Thermal Ceiling: Belum dikalibrasi".into()
-    };
 
     let surface = common::group_card(
         "Kontrol CPU & Grafis",
@@ -135,23 +139,23 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
             common::divider(),
             common::toggle_row(
                 "Pendinginan Aktif",
-                "Kipas maksimal sebelum CPU throttle",
+                "Memaksimalkan putaran kipas sebelum kecepatan prosesor diturunkan",
                 f.active_cooling,
                 |v| Message::CpuChanged(CpuField::ActiveCooling(v)),
                 false,
             ),
             if f.dpst_enabled.is_some() {
                 common::toggle_row(
-                    "Intel DPST (Auto-Contrast)",
-                    "Matikan agar kecerahan stabil (butuh restart)",
+                    "Intel DPST (Kontras Otomatis)",
+                    "Menonaktifkan perubahan kontras layar otomatis (memerlukan restart)",
                     f.dpst_enabled.unwrap_or(false),
                     Message::ToggleDpst,
                     true,
                 )
             } else {
                 common::toggle_row_disabled(
-                    "Intel DPST",
-                    "Tidak tersedia di perangkat ini",
+                    "Intel DPST (Kontras Otomatis)",
+                    "Fitur ini tidak tersedia pada perangkat Anda",
                     false,
                     true,
                 )
@@ -161,12 +165,17 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
         .into(),
     );
 
-    column![
-        header,
-        surface,
-        text(ceiling_note).size(11.8).color(theme::TEXT_MUTED),
-    ]
-    .spacing(20)
-    .width(Length::Fill)
-    .into()
+    let mut sections: Vec<Element<'_, Message>> = vec![header.into(), surface];
+    if state.settings.thermal_ceiling_watts >= 12 {
+        sections.push(
+            text(format!(
+                "Batas termal terkalibrasi: {}W",
+                state.settings.thermal_ceiling_watts
+            ))
+            .size(12.0)
+            .color(theme::TEXT_MUTED)
+            .into(),
+        );
+    }
+    common::stagger_column(state.page_anim_t, sections)
 }

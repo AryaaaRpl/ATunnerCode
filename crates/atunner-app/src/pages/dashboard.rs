@@ -22,7 +22,7 @@ const FONT_MONO_BOLD: Font = Font {
 };
 
 pub fn view(state: &UiState) -> Element<'_, Message> {
-    let mut root = column![].spacing(24).width(Length::Fill);
+    let mut sections: Vec<Element<'_, Message>> = Vec::with_capacity(5);
 
     // 1. Update Banner (only when a newer GitHub Release exists)
     if let Some(ref up) = state.update_result {
@@ -37,8 +37,8 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
                     .font(FONT_BOLD)
                     .color(theme::TEXT_PRIMARY)
                     .width(Length::Fill),
-                    button(text("Download").size(12.0).font(FONT_BOLD))
-                        .padding([9, 18])
+                    button(text("Download").size(common::BTN_TEXT_SIZE).font(FONT_BOLD))
+                        .padding(common::BTN_PRIMARY_PAD)
                         .style(theme::phantom_pill_primary_button)
                         .on_press(Message::OpenUpdateUrl(up.release_url.clone())),
                 ]
@@ -46,36 +46,37 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
                 .align_y(Alignment::Center),
             )
             .width(Length::Fill)
-            .padding([14, 22])
+            .padding([16, 22])
             .style(theme::phantom_card_active_style);
 
-            root = root.push(
+            sections.push(
                 mouse_area(banner)
                     .on_press(Message::OpenUpdateUrl(up.release_url.clone()))
-                    .interaction(mouse::Interaction::Pointer),
+                    .interaction(mouse::Interaction::Pointer)
+                    .into(),
             );
         }
     }
 
     // 2. Borderless Phantom Portfolio Hero (floating directly on #000000)
-    root = root.push(build_hero_header(state));
+    sections.push(build_hero_header(state));
 
     // 3. Single Sleek Full-Width Smooth Oscilloscope Surface
-    root = root.push(build_oscilloscope_surface(state));
+    sections.push(build_oscilloscope_surface(state));
 
     // 4. Borderless 4-Column Editorial Live Metrics Strip with subtle hairlines
-    root = root.push(build_metrics_strip(state));
+    sections.push(build_metrics_strip(state));
 
     // 5. Mode Performa — 4 Ultra-Plump Phantom Tiles in 1 Row
     let preset_section = column![
         row![
             text("Mode Performa")
-                .size(16.5)
+                .size(common::SECTION_TITLE_SIZE)
                 .font(FONT_BOLD)
                 .color(theme::TEXT_PRIMARY),
             space::horizontal(),
             text(compare_label(state))
-                .size(11.5)
+                .size(12.0)
                 .color(theme::TEXT_MUTED),
         ]
         .align_y(Alignment::Center),
@@ -90,9 +91,9 @@ pub fn view(state: &UiState) -> Element<'_, Message> {
     ]
     .spacing(14)
     .width(Length::Fill);
-    root = root.push(preset_section);
+    sections.push(preset_section.into());
 
-    root.into()
+    common::stagger_column(state.page_anim_t, sections)
 }
 
 fn build_hero_header(state: &UiState) -> Element<'_, Message> {
@@ -149,27 +150,29 @@ fn build_hero_header(state: &UiState) -> Element<'_, Message> {
         button(
             row![
                 icons::icon(IconKind::Balance, theme::TEXT_PRIMARY, 15.0),
-                text("Auto-Setup").size(13.0).font(FONT_BOLD),
+                text("Auto-Setup").size(common::BTN_TEXT_SIZE).font(FONT_BOLD),
             ]
             .spacing(8)
             .align_y(Alignment::Center),
         )
-        .padding([13, 22])
+        .padding(common::BTN_SECONDARY_PAD)
         .style(theme::phantom_pill_secondary_button)
         .on_press_maybe((!state.is_busy).then_some(Message::RunSafeAutoSetup)),
         button(
             row![
                 icons::icon(IconKind::Spark, theme::TEXT_ON_ACCENT, 15.0),
-                text("Optimasi Cepat").size(13.0).font(FONT_BOLD),
+                text("Optimasi Cepat")
+                    .size(common::BTN_TEXT_SIZE)
+                    .font(FONT_BOLD),
             ]
             .spacing(8)
             .align_y(Alignment::Center),
         )
-        .padding([13, 26])
+        .padding(common::BTN_PRIMARY_PAD)
         .style(theme::phantom_pill_primary_button)
         .on_press_maybe((!state.is_busy).then_some(Message::RunQuickOptimize)),
     ]
-    .spacing(12)
+    .spacing(10)
     .align_y(Alignment::Center);
 
     row![left, actions]
@@ -218,7 +221,7 @@ fn build_metrics_strip(state: &UiState) -> Element<'_, Message> {
     };
 
     let power_src = if !snap.has_battery {
-        "AC (Desktop)".to_string()
+        "AC • PC Desktop".to_string()
     } else if snap.is_on_ac {
         format!("AC • Baterai {}%", snap.battery_percent)
     } else {
@@ -341,11 +344,12 @@ fn mode_tile(state: &UiState, profile: PowerProfile) -> Element<'_, Message> {
         .map(|p| (p.pl1_watts, p.pl2_watts, p.is_custom_override, p.win_epp))
         .unwrap_or((15, 25, false, 50));
 
+    let is_desktop = !state.telemetry.has_battery;
     let (icon_kind, title, short_desc, perf_ratio) = match profile {
         PowerProfile::BatteryEco => (
             IconKind::Battery,
-            "Hemat Baterai",
-            "Senyap & adem",
+            if is_desktop { "Hemat Daya" } else { "Hemat Baterai" },
+            if is_desktop { "Senyap & hemat listrik" } else { "Senyap & adem" },
             0.42f32,
         ),
         PowerProfile::BalancedDaily => (

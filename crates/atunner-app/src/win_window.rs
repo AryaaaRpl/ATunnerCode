@@ -100,7 +100,10 @@ pub fn apply_dark_titlebar_by_title(title: &str) {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use windows::core::PCWSTR;
-    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR,
+        DWMWA_USE_IMMERSIVE_DARK_MODE,
+    };
     use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
 
     let wide: Vec<u16> = OsStr::new(title)
@@ -116,9 +119,69 @@ pub fn apply_dark_titlebar_by_title(title: &str) {
                 &enabled as *const i32 as *const core::ffi::c_void,
                 std::mem::size_of::<i32>() as u32,
             );
+            // Pure pitch-black #000000 titlebar caption, #FFFFFF text, subtle dark border (Win11+)
+            let caption_black: u32 = 0x0000_0000;
+            let text_white: u32 = 0x00FF_FFFF;
+            let border_dark: u32 = 0x0016_1616;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_CAPTION_COLOR,
+                &caption_black as *const u32 as *const core::ffi::c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_TEXT_COLOR,
+                &text_white as *const u32 as *const core::ffi::c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR,
+                &border_dark as *const u32 as *const core::ffi::c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
         }
     }
 }
+
+#[cfg(windows)]
+pub fn apply_toast_window_style(title: &str) {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
+
+    let wide: Vec<u16> = OsStr::new(title)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        if let Ok(hwnd) = FindWindowW(PCWSTR::null(), PCWSTR(wide.as_ptr())) {
+            // Native Windows 11 rounded corners + subtle obsidian hairline border (zero black square!)
+            let pref: i32 = DWMWCP_ROUND.0;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                &pref as *const i32 as *const core::ffi::c_void,
+                std::mem::size_of::<i32>() as u32,
+            );
+            let border_col: u32 = 0x002E_2626;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR,
+                &border_col as *const u32 as *const core::ffi::c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn apply_toast_window_style(_title: &str) {}
 
 #[cfg(not(windows))]
 pub fn apply_dark_titlebar_by_title(_title: &str) {}

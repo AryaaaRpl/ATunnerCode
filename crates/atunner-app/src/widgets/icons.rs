@@ -6,19 +6,15 @@
 use iced::widget::svg;
 use iced::{Color, Element, Length};
 
+#[allow(dead_code)]
 const BRAND_LOGO_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 42 42">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#262B34"/>
-      <stop offset="100%" stop-color="#14171D"/>
-    </linearGradient>
-  </defs>
-  <rect x="1" y="1" width="40" height="40" rx="10" fill="url(#bg)" stroke="#404856" stroke-width="1.2"/>
-  <path d="M 10,30 A 14,14 0 1 1 26,8" fill="none" stroke="#0091FF" stroke-width="3" stroke-linecap="round"/>
-  <path d="M 30,11 A 14,14 0 0 1 32,30" fill="none" stroke="#E2231A" stroke-width="3" stroke-linecap="round"/>
-  <circle cx="21" cy="21" r="5.5" fill="#E2231A"/>
+  <rect x="1.5" y="1.5" width="39" height="39" rx="10" fill="#14171D" stroke="#2E3440" stroke-width="1.3"/>
+  <path d="M 12.16,29.84 A 12.5,12.5 0 1 1 31.83,14.75" fill="none" stroke="#0091FF" stroke-width="3.2" stroke-linecap="round"/>
+  <path d="M 33.07,17.76 A 12.5,12.5 0 0 1 29.84,29.84" fill="none" stroke="#E2231A" stroke-width="3.2" stroke-linecap="round"/>
+  <circle cx="21" cy="21" r="4.8" fill="#E2231A"/>
 </svg>"##;
 
+#[allow(dead_code)]
 pub fn brand_logo<'a, Message: 'a>(size: f32) -> Element<'a, Message> {
     svg(svg::Handle::from_memory(BRAND_LOGO_SVG))
         .width(Length::Fixed(size))
@@ -38,6 +34,11 @@ pub enum IconKind {
     Spark,
     Shield,
     Activity,
+    Lock,
+    TaskList,
+    File,
+    HardDrive,
+    Folder,
 }
 
 macro_rules! icon_svg {
@@ -64,6 +65,11 @@ impl IconKind {
             Self::Spark => icon_svg!("M12,2 L14.5,9.5 L22,12 L14.5,14.5 L12,22 L9.5,14.5 L2,12 L9.5,9.5 Z"),
             Self::Shield => icon_svg!("M12,2 L20,5 V11 C20,16.5 16.5,20.5 12,22 C7.5,20.5 4,16.5 4,11 V5 Z M9,12 L11,14 L15,10"),
             Self::Activity => icon_svg!("M22,12 H18 L15,21 L9,3 L6,12 H2"),
+            Self::Lock => icon_svg!("M5,11 H19 A2,2 0 0 1 21,13 V20 A2,2 0 0 1 19,22 H5 A2,2 0 0 1 3,20 V13 A2,2 0 0 1 5,11 Z M7,11 V7 A5,5 0 0 1 17,7 V11"),
+            Self::TaskList => icon_svg!("M8,6 H21 M8,12 H21 M8,18 H21 M3,6 H3.01 M3,12 H3.01 M3,18 H3.01"),
+            Self::File => icon_svg!("M14,2 H6 A2,2 0 0 0 4,4 V20 A2,2 0 0 0 6,22 H18 A2,2 0 0 0 20,20 V8 Z M14,2 V8 H20"),
+            Self::HardDrive => icon_svg!("M2,14 H22 M5.45,5.11 L2,12 V18 A2,2 0 0 0 4,20 H20 A2,2 0 0 0 22,18 V12 L18.55,5.11 A2,2 0 0 0 16.76,4 H7.24 A2,2 0 0 0 5.45,5.11 Z M6,17 H6.01 M10,17 H10.01"),
+            Self::Folder => icon_svg!("M22,19 A2,2 0 0 1 20,21 H4 A2,2 0 0 1 2,19 V5 A2,2 0 0 1 4,3 H9 L11,6 H20 A2,2 0 0 1 22,8 Z"),
         }
     }
 }

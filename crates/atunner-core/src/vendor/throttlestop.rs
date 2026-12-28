@@ -154,6 +154,7 @@ pub fn write_throttlestop_ini(exe_path: &Path, params: ThrottleStopParams) -> Re
         ("Payload3", format!("0x{:04X}", enc.payload)),
         ("Payload4", format!("0x{:04X}", enc.payload)),
         ("StopMonitoring", "0".into()),
+        ("StartMinimized", "1".into()),
     ];
 
     let update_map: HashMap<String, (&str, String)> = ordered_updates

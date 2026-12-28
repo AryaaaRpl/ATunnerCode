@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-use iced::widget::{button, column, container, row, scrollable, text};
+use iced::widget::{button, column, container, row, scrollable, space, text};
 use iced::{Alignment, Element, Font, Length};
 
 use crate::theme;
@@ -15,44 +15,33 @@ pub fn view<'a, Message: Clone + 'a>(
     on_toggle: Message,
     on_clear: Message,
 ) -> Element<'a, Message> {
-    let latest_raw = logs
-        .back()
-        .map(String::as_str)
-        .unwrap_or("Siap — memantau sistem di background.");
-    let latest_single: String = latest_raw
-        .lines()
-        .next()
-        .unwrap_or(latest_raw)
-        .trim()
-        .chars()
-        .take(110)
-        .collect();
-    let latest = if latest_raw.contains('\n') || latest_raw.chars().count() > 110 {
-        format!("{latest_single}…")
-    } else {
-        latest_single
-    };
+    let mut header = row![space::horizontal()]
+        .spacing(6)
+        .align_y(Alignment::Center);
 
-    let header = row![
-        text(latest)
-            .size(11.0)
-            .color(theme::TEXT_MUTED)
-            .width(Length::Fill),
+    header = header.push(
         button(
-            text(if expanded { "Tutup Log" } else { "Log" })
+            text(if expanded { "Tutup Log" } else { "Log Aktivitas" })
                 .size(11.0)
-                .color(theme::ACCENT_PHANTOM),
+                .color(if expanded {
+                    theme::ACCENT_PHANTOM
+                } else {
+                    theme::TEXT_MUTED
+                }),
         )
         .padding([4, 10])
         .style(theme::phantom_ghost_link)
         .on_press(on_toggle),
-        button(text("Bersihkan").size(11.0).color(theme::TEXT_MUTED))
-            .padding([4, 10])
-            .style(theme::phantom_ghost_link)
-            .on_press(on_clear),
-    ]
-    .spacing(6)
-    .align_y(Alignment::Center);
+    );
+
+    if expanded {
+        header = header.push(
+            button(text("Bersihkan").size(11.0).color(theme::TEXT_MUTED))
+                .padding([4, 10])
+                .style(theme::phantom_ghost_link)
+                .on_press(on_clear),
+        );
+    }
 
     let mut root = column![header].spacing(6);
 

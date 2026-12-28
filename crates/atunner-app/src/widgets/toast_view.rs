@@ -1,16 +1,19 @@
-//! Borderless topmost Toast notification window view (parity with legacy ToastWindow.cs).
+//! Clean, vertically-centered single-line Toast notification (no decorative dots, bars, or logos).
 
-use iced::widget::{button, column, container, row, text};
-use iced::{Alignment, Color, Element, Length};
+use iced::border::Radius;
+use iced::widget::{button, container, row, text};
+use iced::{Alignment, Background, Border, Color, Element, Length, Theme};
 
 use crate::theme;
-use crate::widgets::icons;
 
 #[derive(Debug, Clone)]
 pub struct ToastContent {
+    #[allow(dead_code)]
     pub title: String,
     pub message: String,
+    #[allow(dead_code)]
     pub meta: String,
+    #[allow(dead_code)]
     pub accent: Color,
 }
 
@@ -19,45 +22,49 @@ pub fn view<'a, Message: Clone + 'a>(
     on_open_app: Message,
     on_dismiss: Message,
 ) -> Element<'a, Message> {
-    let mut body = column![
-        text(&toast.title).size(12.5).color(theme::TEXT_PRIMARY),
-        text(&toast.message).size(12).color(toast.accent),
-    ]
-    .spacing(3)
-    .width(Length::Fill);
-
-    if !toast.meta.is_empty() {
-        body = body.push(text(&toast.meta).size(11).color(theme::TEXT_SECONDARY));
-    }
-
     let open_area = button(
-        row![icons::brand_logo(28.0), body]
-            .spacing(10)
-            .align_y(Alignment::Start),
+        container(
+            text(&toast.message)
+                .size(12.5)
+                .wrapping(text::Wrapping::None)
+                .color(Color::from_rgb(0.95, 0.95, 0.97)),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_y(Alignment::Center),
     )
     .width(Length::Fill)
+    .height(Length::Fill)
     .padding(0)
     .style(theme::ghost_button)
     .on_press(on_open_app);
 
-    let close_btn = button(text("✕").size(11).color(theme::TEXT_MUTED))
-        .padding([2, 6])
-        .style(theme::ghost_button)
-        .on_press(on_dismiss);
+    let close_btn = button(
+        container(text("✕").size(10.5).color(theme::TEXT_MUTED))
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center),
+    )
+    .padding([4, 6])
+    .style(theme::phantom_ghost_link)
+    .on_press(on_dismiss);
 
-    let card = container(
+    container(
         row![open_area, close_btn]
-            .spacing(6)
-            .align_y(Alignment::Start),
+            .spacing(10)
+            .align_y(Alignment::Center),
     )
     .width(Length::Fill)
     .height(Length::Fill)
-    .padding([12, 14])
-    .style(theme::toast_card_style);
-
-    container(card)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .padding(6)
-        .into()
+    .padding([0, 16])
+    .align_y(Alignment::Center)
+    .style(|_theme: &Theme| container::Style {
+        background: Some(Background::Color(Color::from_rgb(0.068, 0.068, 0.082))),
+        border: Border {
+            color: theme::BORDER_SUBTLE,
+            width: 1.0,
+            radius: Radius::from(0.0),
+        },
+        ..Default::default()
+    })
+    .into()
 }

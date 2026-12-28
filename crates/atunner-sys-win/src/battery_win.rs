@@ -46,11 +46,11 @@ impl BatteryThresholdBackend for WinBatteryThresholdBackend {
                 );
                 return Ok(BatteryThresholdStatus {
                     hardware_supported: true,
-                    backend_name: "ThinkPad Power Manager (PWRMGRV)".into(),
+                    backend_name: "OEM Power Manager (Lenovo PWRMGRV)".into(),
                     threshold_enabled: stop_ctrl.unwrap_or(0) == 1,
                     start_percent: s,
                     stop_percent: e,
-                    notes: "Kontrol Charge Threshold ThinkPad aktif melalui Lenovo Power Management Driver.".into(),
+                    notes: "Kontrol Charge Threshold hardware aktif melalui driver PWRMGRV.".into(),
                 });
             }
         }
@@ -105,11 +105,11 @@ impl BatteryThresholdBackend for WinBatteryThresholdBackend {
                 }
                 return Ok(if enable {
                     format!(
-                        "ThinkPad Charge Threshold diaktifkan ({}% – {}%).",
+                        "OEM Charge Threshold diaktifkan ({}% – {}%).",
                         start, stop
                     )
                 } else {
-                    "ThinkPad Charge Threshold dinonaktifkan (cas penuh 100%).".into()
+                    "OEM Charge Threshold dinonaktifkan (cas penuh 100%).".into()
                 });
             }
         }

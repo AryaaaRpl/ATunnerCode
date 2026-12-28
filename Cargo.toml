@@ -33,12 +33,24 @@ base64 = "0.23.1"
 url = "2.5.9"
 windows = "0.101.0"
 atunner-cli = { path = "crates/atunner-cli" }
-iced = { version = "0.14.0", default-features = false, features = ["wgpu", "tiny-skia", "crisp", "canvas", "tokio", "svg", "advanced"] }
+iced = { version = "0.14.0", default-features = false, features = ["wgpu", "tiny-skia", "crisp", "canvas", "tokio", "svg", "image", "advanced"] }
 tray-icon = { version = "0.28.0", default-features = false }
 muda = { version = "0.22.2", default-features = false }
 rodio = { version = "0.23.0", default-features = false, features = ["playback", "mp3"] }
 rfd = { version = "0.18.0", default-features = false }
 winresource = "0.1.34"
+
+[profile.dev.package.tiny-skia]
+opt-level = 3
+
+[profile.dev.package.iced_tiny_skia]
+opt-level = 3
+
+[profile.dev.package.cosmic-text]
+opt-level = 3
+
+[profile.dev.package.swash]
+opt-level = 3
 
 [profile.release]
 opt-level = "s"

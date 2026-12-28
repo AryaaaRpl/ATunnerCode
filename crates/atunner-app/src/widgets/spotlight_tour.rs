@@ -15,28 +15,28 @@ struct TourStepInfo {
 const STEPS: [TourStepInfo; 5] = [
     TourStepInfo {
         title: "Pantau CPU & Suhu Secara Langsung",
-        body: "Grafik ini menunjukkan beban CPU (%), kecepatan prosesor (GHz), dan suhu (°C). Jika laptop terasa panas atau kecepatan turun terus, Anda langsung mengetahuinya di sini.",
-        focus_hint: "Fokus: Kartu CPU & Thermal Oscilloscope di Dashboard",
+        body: "Grafik ini menampilkan beban CPU (%), kecepatan prosesor (GHz), dan suhu (°C) secara real-time untuk semua PC & laptop Windows.",
+        focus_hint: "Fokus: Grafik CPU & Thermal di Dashboard",
     },
     TourStepInfo {
-        title: "Pilih Mode Sesuai Aktivitas Anda",
-        body: "Tidak perlu paham angka Watt! Pilih 'Hemat Baterai' untuk ngetik/kuliah, 'Harian Seimbang' untuk kerja & coding, atau 'Performa / Gaming' saat main game & edit video.",
-        focus_hint: "Fokus: 4 Kartu Mode Performa di Dashboard (bisa dikustomisasi lewat tombol Edit)",
+        title: "Pilih Mode Sesuai Aktivitas",
+        body: "Pilih Hemat Baterai/Daya untuk kerja ringan, Harian Seimbang untuk multitasking & coding, atau Performa / Overclock untuk gaming & render.",
+        focus_hint: "Fokus: 4 Kartu Mode Performa di Dashboard (bisa dikustomisasi lewat Edit)",
     },
     TourStepInfo {
-        title: "Auto-Setup Aman (1-Klik Pemula)",
-        body: "Baru pertama kali pakai? Klik tombol ini agar ATunnerCode otomatis mengatur mode Seimbang, Auto-Clean RAM aman SSD, pengingat baterai 25%–80%, dan Screen Time lokal.",
-        focus_hint: "Fokus: Tombol hijau 'Auto-Setup Aman (1-Klik Pemula)' di kanan atas Dashboard",
+        title: "Auto-Setup & Optimasi Cepat",
+        body: "Baru pertama kali pakai? Klik Auto-Setup untuk konfigurasi aman otomatis, atau Optimasi Cepat untuk membersihkan RAM & menyetel mode seimbang 1-klik.",
+        focus_hint: "Fokus: Tombol Auto-Setup & Optimasi Cepat di kanan atas Dashboard",
     },
     TourStepInfo {
         title: "Bersihkan RAM Tanpa Menutup Aplikasi",
-        body: "Laptop mulai patah-patah karena banyak tab? Klik 'Bersihkan RAM' kapan saja untuk membuang sampah memori tanpa menutup kerjaan yang sedang terbuka.",
-        focus_hint: "Fokus: Tombol 'Bersihkan RAM' di bar atas, sidebar kiri, atau System Tray",
+        body: "PC atau laptop mulai berat karena banyak tab? Klik Bersihkan RAM kapan saja untuk membuang cache memori tanpa menutup aplikasi aktif.",
+        focus_hint: "Fokus: Tombol Bersihkan RAM di sidebar kiri atau menu Pembersih RAM",
     },
     TourStepInfo {
-        title: "Cek Umur Laptop, Repasta & Gemini AI",
-        body: "Buka menu Kesehatan untuk cek apakah laptop waktunya bersih debu/repasta, atau buka menu Activity & AI agar Gemini AI pilihkan mode terbaik!",
-        focus_hint: "Fokus: Menu 'Kesehatan' & 'Activity & AI' di sidebar kiri",
+        title: "Kesehatan Perangkat & Gemini AI",
+        body: "Buka menu Kesehatan untuk audit suhu, storage, dan service sistem, atau Activity & AI agar Gemini AI membantu memilih profil terbaik.",
+        focus_hint: "Fokus: Menu Kesehatan & Activity & AI di sidebar kiri",
     },
 ];
 

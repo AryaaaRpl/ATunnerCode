@@ -5,6 +5,7 @@ use iced::{Alignment, Element, Length};
 
 use crate::modal_focus;
 use crate::theme;
+use crate::widgets::icons::{self, IconKind};
 
 #[derive(Debug, Clone)]
 pub struct PresetEditorDraft {
@@ -32,6 +33,7 @@ pub enum PresetField {
 
 pub fn view<'a, Message: Clone + 'a>(
     draft: &'a PresetEditorDraft,
+    vendor_available: bool,
     on_field: impl Fn(PresetField, String) -> Message + Copy + 'a,
     on_reset: Message,
     on_cancel: Message,
@@ -52,12 +54,14 @@ pub fn view<'a, Message: Clone + 'a>(
         field_input(
             pl1_label,
             &draft.pl1,
+            vendor_available,
             move |v| on_field(PresetField::Pl1, v),
             on_save.clone(),
         ),
         field_input(
             pl2_label,
             &draft.pl2,
+            vendor_available,
             move |v| on_field(PresetField::Pl2, v),
             on_save.clone(),
         ),
@@ -69,12 +73,14 @@ pub fn view<'a, Message: Clone + 'a>(
             field_input(
                 "TCTL Temp Limit (70–98 °C)",
                 &draft.tctl_c,
+                vendor_available,
                 move |v| on_field(PresetField::TctlC, v),
                 on_save.clone(),
             ),
             field_input(
                 "Windows EPP (0–100%)",
                 &draft.win_epp,
+                true,
                 move |v| on_field(PresetField::WinEpp, v),
                 on_save.clone(),
             ),
@@ -85,12 +91,14 @@ pub fn view<'a, Message: Clone + 'a>(
             field_input(
                 "SpeedShift Min (1–60x)",
                 &draft.sst_min,
+                vendor_available,
                 move |v| on_field(PresetField::SstMin, v),
                 on_save.clone(),
             ),
             field_input(
                 "SpeedShift Max (1–60x)",
                 &draft.sst_max,
+                vendor_available,
                 move |v| on_field(PresetField::SstMax, v),
                 on_save.clone(),
             ),
@@ -105,12 +113,14 @@ pub fn view<'a, Message: Clone + 'a>(
             field_input(
                 "ThrottleStop EPP (0–255)",
                 &draft.ts_epp,
+                vendor_available,
                 move |v| on_field(PresetField::TsEpp, v),
                 on_save.clone(),
             ),
             field_input(
                 "Windows EPP (0–100%)",
                 &draft.win_epp,
+                true,
                 move |v| on_field(PresetField::WinEpp, v),
                 on_save.clone(),
             ),
@@ -118,6 +128,14 @@ pub fn view<'a, Message: Clone + 'a>(
         .spacing(12);
         fields = fields.push(row_epp);
     }
+
+    let lock_hint = if vendor_available {
+        "Nilai otomatis di-clamp ke batas aman hardware sebelum disimpan."
+    } else if draft.is_amd {
+        "Kolom Watt & TCTL terkunci — pasang ryzenadj.exe di Power & Boost untuk membuka. Windows EPP tetap aktif."
+    } else {
+        "Kolom PL1/PL2 & SpeedShift terkunci — pasang ThrottleStop.exe di Power & Boost untuk membuka. Windows EPP tetap aktif."
+    };
 
     let actions = row![
         button(text("Reset Default").size(12))
@@ -149,11 +167,22 @@ pub fn view<'a, Message: Clone + 'a>(
                     .color(theme::TEXT_MUTED),
             ]
             .align_y(Alignment::Center),
-            text(
-                "Ubah TDP & EPP sesuai sweet spot laptop Anda. Nilai otomatis di-clamp ke batas aman hardware sebelum disimpan."
-            )
-            .size(12)
-            .color(theme::TEXT_SECONDARY),
+            if vendor_available {
+                Element::from(text(lock_hint).size(12).color(theme::TEXT_SECONDARY))
+            } else {
+                container(
+                    row![
+                        icons::icon(IconKind::Lock, theme::ACCENT_PHANTOM, 16.0),
+                        text(lock_hint).size(12).color(theme::ACCENT_PHANTOM),
+                    ]
+                    .spacing(10)
+                    .align_y(Alignment::Center),
+                )
+                .width(Length::Fill)
+                .padding([10, 14])
+                .style(theme::phantom_locked_surface_style)
+                .into()
+            },
             fields,
             actions,
         ]
@@ -177,19 +206,27 @@ pub fn view<'a, Message: Clone + 'a>(
 fn field_input<'a, Message: Clone + 'a>(
     label: &'a str,
     value: &'a str,
+    enabled: bool,
     on_input: impl Fn(String) -> Message + 'a,
     on_submit: Message,
 ) -> Element<'a, Message> {
-    column![
-        text(label).size(11.5).color(theme::TEXT_SECONDARY),
-        text_input("", value)
-            .on_input(on_input)
-            .on_submit(on_submit)
-            .padding([7, 10])
-            .size(12.5)
-            .style(theme::dark_text_input),
-    ]
-    .spacing(4)
-    .width(Length::Fill)
-    .into()
+    let label_color = if enabled {
+        theme::TEXT_SECONDARY
+    } else {
+        iced::Color {
+            a: 0.45,
+            ..theme::TEXT_SECONDARY
+        }
+    };
+    let mut input = text_input("", value)
+        .padding([8, 12])
+        .size(12.5)
+        .style(theme::dark_text_input);
+    if enabled {
+        input = input.on_input(on_input).on_submit(on_submit);
+    }
+    column![text(label).size(11.5).color(label_color), input]
+        .spacing(4)
+        .width(Length::Fill)
+        .into()
 }

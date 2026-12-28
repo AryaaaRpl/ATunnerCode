@@ -84,8 +84,8 @@ pub struct HardwareProfile {
 impl Default for HardwareProfile {
     fn default() -> Self {
         Self {
-            manufacturer: "Unknown".into(),
-            model: "Laptop".into(),
+            manufacturer: "Custom".into(),
+            model: "Windows PC".into(),
             bios_version: String::new(),
             cpu_name: "Unknown CPU".into(),
             physical_cores: 4,
@@ -95,12 +95,46 @@ impl Default for HardwareProfile {
             total_ram_gb: 8.0,
             ram_speed_mhz: 0,
             os_version: "Windows".into(),
-            platform_class: "Generic Laptop".into(),
+            platform_class: "Generic Windows PC".into(),
             cpu_vendor: CpuVendor::Unknown,
             ryzen_sku: None,
             baseline_tdp_watts: 15,
             max_turbo_multiplier: 42,
         }
+    }
+}
+
+/// Replaces generic BIOS placeholder strings (common on custom PCs & unbranded laptops)
+/// with a clean fallback label.
+pub fn sanitize_oem_name(raw: &str, fallback: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return fallback.to_string();
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let is_placeholder = matches!(
+        lower.as_str(),
+        "to be filled by o.e.m."
+            | "to be filled by oem"
+            | "default string"
+            | "system product name"
+            | "system manufacturer"
+            | "not specified"
+            | "not applicable"
+            | "o.e.m."
+            | "oem"
+            | "none"
+            | "n/a"
+            | "unknown"
+            | "standard"
+            | "chassis manufacture"
+            | "valid"
+    ) || lower.contains("to be filled by");
+
+    if is_placeholder {
+        fallback.to_string()
+    } else {
+        trimmed.to_string()
     }
 }
 
@@ -185,11 +219,28 @@ pub fn classify_chip(profile: &mut HardwareProfile) {
             profile.baseline_tdp_watts = 45;
             profile.max_turbo_multiplier = 47;
             profile.platform_class = "AMD Ryzen H Performance (45W+ Class)".into();
-        } else {
+        } else if has_digit_suffix(&cpu, 4, 4, &["U"]) {
             profile.ryzen_sku = Some(RyzenSkuClass::RyzenU);
             profile.baseline_tdp_watts = 15;
             profile.max_turbo_multiplier = 43;
             profile.platform_class = "AMD Ryzen U-Series (15W Class)".into();
+        } else if has_digit_suffix(&cpu, 4, 4, &["X3D", "XT", "X"]) {
+            // Desktop Ryzen enthusiast (RyzenAdj is mobile-only, so ryzen_sku stays None)
+            profile.ryzen_sku = None;
+            profile.baseline_tdp_watts = if profile.physical_cores >= 8 { 105 } else { 65 };
+            profile.max_turbo_multiplier = 50;
+            profile.platform_class = format!("AMD Ryzen Desktop ({}W Class)", profile.baseline_tdp_watts);
+        } else if has_digit_suffix(&cpu, 4, 4, &["G", "GT", "F"]) || has_word(&cpu, "THREADRIPPER") {
+            profile.ryzen_sku = None;
+            profile.baseline_tdp_watts = 65;
+            profile.max_turbo_multiplier = 46;
+            profile.platform_class = "AMD Ryzen Desktop (65W Class)".into();
+        } else {
+            // Generic mobile/desktop AMD fallback
+            profile.ryzen_sku = None;
+            profile.baseline_tdp_watts = if profile.physical_cores >= 6 { 65 } else { 15 };
+            profile.max_turbo_multiplier = 44;
+            profile.platform_class = format!("AMD Adaptive ({}W Class)", profile.baseline_tdp_watts);
         }
     } else if cpu_upper.contains("INTEL")
         || cpu_upper.contains("CORE")
@@ -199,7 +250,15 @@ pub fn classify_chip(profile: &mut HardwareProfile) {
     {
         profile.cpu_vendor = CpuVendor::Intel;
         profile.ryzen_sku = None;
-        if has_word(&cpu, "HX")
+        if has_digit_suffix(&cpu, 4, 5, &["KS", "KF", "K", "XE", "X"]) {
+            profile.baseline_tdp_watts = 125;
+            profile.max_turbo_multiplier = 52;
+            profile.platform_class = "Intel Desktop Enthusiast (125W Class)".into();
+        } else if has_digit_suffix(&cpu, 4, 5, &["F"]) || has_word(&cpu, "XEON") {
+            profile.baseline_tdp_watts = 65;
+            profile.max_turbo_multiplier = 46;
+            profile.platform_class = "Intel Desktop (65W Class)".into();
+        } else if has_word(&cpu, "HX")
             || has_word(&cpu, "HK")
             || has_digit_suffix(&cpu, 4, 5, &["HX", "HK", "H"])
         {
@@ -213,13 +272,9 @@ pub fn classify_chip(profile: &mut HardwareProfile) {
         } else if has_digit_suffix(&cpu, 4, 5, &["U", "G1", "G4", "G7"]) {
             profile.baseline_tdp_watts = 15;
             profile.max_turbo_multiplier = if cpu_upper.contains("8650U") { 42 } else { 44 };
-            profile.platform_class = if cpu_upper.contains("8650U") {
-                "Intel 8th Gen Kaby Lake-R (15W Class)".into()
-            } else {
-                "Intel Ultrabook U/G-Series (15W Class)".into()
-            };
+            profile.platform_class = "Intel Ultrabook U/G-Series (15W Class)".into();
         } else {
-            profile.baseline_tdp_watts = if profile.physical_cores >= 6 { 28 } else { 15 };
+            profile.baseline_tdp_watts = if profile.physical_cores >= 6 { 65 } else { 15 };
             profile.max_turbo_multiplier = 44;
             profile.platform_class = format!("Intel Adaptive ({}W Class)", profile.baseline_tdp_watts);
         }
@@ -282,5 +337,41 @@ mod tests {
             assert_eq!(p.ryzen_sku, Some(expected_sku));
             assert_eq!(p.baseline_tdp_watts, expected_tdp);
         }
+    }
+
+    #[test]
+    fn classifies_desktop_intel_and_amd_cpus() {
+        let mut intel_k = HardwareProfile {
+            cpu_name: "13th Gen Intel(R) Core(TM) i7-13700K".into(),
+            physical_cores: 16,
+            ..Default::default()
+        };
+        classify_chip(&mut intel_k);
+        assert_eq!(intel_k.baseline_tdp_watts, 125);
+
+        let mut intel_f = HardwareProfile {
+            cpu_name: "12th Gen Intel(R) Core(TM) i5-12400F".into(),
+            physical_cores: 6,
+            ..Default::default()
+        };
+        classify_chip(&mut intel_f);
+        assert_eq!(intel_f.baseline_tdp_watts, 65);
+
+        let mut amd_x3d = HardwareProfile {
+            cpu_name: "AMD Ryzen 7 7800X3D 8-Core Processor".into(),
+            physical_cores: 8,
+            ..Default::default()
+        };
+        classify_chip(&mut amd_x3d);
+        assert_eq!(amd_x3d.cpu_vendor, CpuVendor::Amd);
+        assert!(amd_x3d.ryzen_sku.is_none());
+        assert_eq!(amd_x3d.baseline_tdp_watts, 105);
+    }
+
+    #[test]
+    fn sanitizes_oem_placeholders() {
+        assert_eq!(sanitize_oem_name("To Be Filled By O.E.M.", "Windows PC"), "Windows PC");
+        assert_eq!(sanitize_oem_name("Default string", "Custom"), "Custom");
+        assert_eq!(sanitize_oem_name("ASUS VivoBook", "Windows PC"), "ASUS VivoBook");
     }
 }

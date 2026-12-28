@@ -1,7 +1,8 @@
 //! Unidirectional UI state & Message contract (§7.4).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
+use std::sync::Arc;
 
 use atunner_core::ai::AiPresetRecommendation;
 use atunner_core::battery_threshold::BatteryThresholdStatus;
@@ -16,6 +17,10 @@ use atunner_core::telemetry::TelemetrySnapshot;
 use atunner_core::updater::UpdateCheckResult;
 use atunner_core::vendor::throttlestop::ThrottleStopParams;
 use atunner_core::vendor::VendorAdapterStatus;
+use atunner_sys_win::junk_win::{JunkCategory, JunkCleanReport, JunkScanReport};
+use atunner_sys_win::process_win::{ProcessEntry, ProcessSnapshot};
+use atunner_sys_win::startup_win::StartupAppEntry;
+use atunner_sys_win::storage_win::{DriveInfo, StorageScanResult};
 use iced::{window, Color};
 
 use crate::theme;
@@ -28,45 +33,53 @@ use crate::widgets::toast_view::ToastContent;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Page {
     Dashboard,
+    TaskManager,
     Memory,
     CpuDisplay,
     PowerBoost,
     SystemTweaks,
     Health,
+    Storage,
     ActivityAi,
 }
 
 impl Page {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::Dashboard,
+        Self::TaskManager,
         Self::Memory,
         Self::CpuDisplay,
         Self::PowerBoost,
         Self::SystemTweaks,
         Self::Health,
+        Self::Storage,
         Self::ActivityAi,
     ];
 
     pub fn title(self) -> &'static str {
         match self {
             Self::Dashboard => "Dashboard",
+            Self::TaskManager => "Task Manager",
             Self::Memory => "Pembersih RAM",
             Self::CpuDisplay => "CPU & Layar",
             Self::PowerBoost => "Power & Boost",
             Self::SystemTweaks => "Optimasi OS",
             Self::Health => "Kesehatan",
-            Self::ActivityAi => "Activity & AI",
+            Self::Storage => "Storage",
+            Self::ActivityAi => "Aktivitas",
         }
     }
 
     pub fn icon(self) -> IconKind {
         match self {
             Self::Dashboard => IconKind::Dashboard,
+            Self::TaskManager => IconKind::TaskList,
             Self::Memory => IconKind::Memory,
             Self::CpuDisplay => IconKind::Cpu,
             Self::PowerBoost => IconKind::Bolt,
             Self::SystemTweaks => IconKind::Sliders,
             Self::Health => IconKind::Shield,
+            Self::Storage => IconKind::HardDrive,
             Self::ActivityAi => IconKind::Activity,
         }
     }
@@ -193,7 +206,9 @@ pub enum OverlayMetricsKind {
 #[derive(Debug, Clone)]
 pub struct OverlayStep {
     pub label: String,
+    #[allow(dead_code)]
     pub status: String,
+    #[allow(dead_code)]
     pub is_error: bool,
 }
 
@@ -423,8 +438,158 @@ impl ActivityAiForm {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskSortColumn {
+    Name,
+    Cpu,
+    Memory,
+    Disk,
+}
+
+#[derive(Debug, Clone)]
+pub struct TaskContextMenu {
+    pub exe_key: String,
+    pub pid: Option<u32>,
+    pub x: f32,
+    pub y: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TaskManagerTab {
+    #[default]
+    Processes,
+    StartupApps,
+}
+
+#[derive(Debug, Clone)]
+pub struct TaskManagerState {
+    pub active_tab: TaskManagerTab,
+    pub processes: Vec<ProcessEntry>,
+    pub total_disk_mbs: f64,
+    pub search_query: String,
+    pub startup_search: String,
+    pub sort_col: TaskSortColumn,
+    pub sort_desc: bool,
+    pub selected_key: Option<String>,
+    pub selected_pid: Option<u32>,
+    pub expanded_groups: HashSet<String>,
+    pub status_banner: Option<String>,
+    pub icon_cache: HashMap<String, Option<iced::widget::image::Handle>>,
+    pub context_menu: Option<TaskContextMenu>,
+    pub window_size: iced::Size,
+}
+
+impl Default for TaskManagerState {
+    fn default() -> Self {
+        Self {
+            active_tab: TaskManagerTab::Processes,
+            processes: Vec::new(),
+            total_disk_mbs: 0.0,
+            search_query: String::new(),
+            startup_search: String::new(),
+            sort_col: TaskSortColumn::Memory,
+            sort_desc: true,
+            selected_key: None,
+            selected_pid: None,
+            expanded_groups: HashSet::new(),
+            status_banner: None,
+            icon_cache: HashMap::new(),
+            context_menu: None,
+            window_size: iced::Size::new(1240.0, 800.0),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct JunkCleanerState {
+    pub selected: HashSet<JunkCategory>,
+    pub scan: Option<JunkScanReport>,
+    pub scanning: bool,
+    pub last_cleaned_summary: Option<String>,
+}
+
+impl Default for JunkCleanerState {
+    fn default() -> Self {
+        let mut selected = HashSet::new();
+        selected.insert(JunkCategory::TempFiles);
+        selected.insert(JunkCategory::GpuShaderCache);
+        selected.insert(JunkCategory::BrowserCache);
+        selected.insert(JunkCategory::WindowsUpdateCache);
+        // RecycleBin off by default so user explicitly opts in before emptying
+        Self {
+            selected,
+            scan: None,
+            scanning: false,
+            last_cleaned_summary: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct StartupAppsState {
+    pub apps: Vec<StartupAppEntry>,
+    pub loaded: bool,
+    pub loading: bool,
+    pub status_banner: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StorageViewMode {
+    #[default]
+    Folders,
+    LargestFiles,
+    #[allow(dead_code)]
+    FileTypes,
+}
+
+#[derive(Debug, Clone)]
+pub struct StorageContextMenu {
+    pub path: String,
+    pub name: String,
+    pub is_dir: bool,
+    pub bytes: u64,
+    pub x: f32,
+    pub y: f32,
+}
+
+#[derive(Debug, Clone)]
+pub struct StorageDeleteConfirm {
+    pub path: String,
+    pub name: String,
+    pub is_dir: bool,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct StorageAnalyzerState {
+    pub drives: Vec<DriveInfo>,
+    pub selected_drive: String,
+    pub scanning: bool,
+    pub scan: Option<Arc<StorageScanResult>>,
+    /// Inline expanded folder paths in Tree View (WizTree-style).
+    pub expanded_paths: HashSet<String>,
+    /// Currently selected file or folder path.
+    pub selected_path: Option<(String, bool)>,
+    pub view_mode: StorageViewMode,
+    pub file_search: String,
+    pub show_treemap: bool,
+    pub context_menu: Option<StorageContextMenu>,
+    pub delete_confirm: Option<StorageDeleteConfirm>,
+    pub status_banner: Option<String>,
+}
+
 pub struct UiState {
     pub active_page: Page,
+    /// Staggered top-to-bottom page entrance progress (`0.0` -> `1.0`).
+    pub page_anim_t: f32,
+    /// Auto-collapsing sidebar state (0.0 = icon-only 62px, 1.0 = expanded 218px).
+    pub sidebar_hovered: bool,
+    pub sidebar_width_t: f32,
+    pub sidebar_collapse_deadline: Option<std::time::Instant>,
+    pub task_manager: TaskManagerState,
+    pub junk_cleaner: JunkCleanerState,
+    pub startup_apps: StartupAppsState,
+    pub storage_analyzer: StorageAnalyzerState,
     pub main_window: Option<window::Id>,
     pub toast_window: Option<window::Id>,
     pub toast_content: Option<ToastContent>,
@@ -493,6 +658,7 @@ pub enum CpuField {
 
 #[derive(Debug, Clone)]
 pub enum VendorField {
+    #[allow(dead_code)]
     Path(String),
     Pl1(String),
     Pl2(String),
@@ -531,10 +697,14 @@ pub enum BatteryField {
     StopPct(String),
 }
 
+pub type ExtractedIcons = Vec<(String, Option<(u32, u32, Vec<u8>)>)>;
+
 #[derive(Debug, Clone)]
 pub enum Message {
     // Window, Navigation & Lifecycle
     SelectPage(Page),
+    SidebarHoverEnter,
+    SidebarHoverExit,
     WindowOpened(window::Id),
     WindowCloseRequested(window::Id),
     KeyboardEscape,
@@ -606,11 +776,21 @@ pub enum Message {
     AutoStartToggled(bool, Result<String, String>),
     ToggleMinimizeToTray(bool),
     ToggleCheckUpdates(bool),
+    RefreshStartupApps,
+    StartupAppsLoaded(Vec<StartupAppEntry>, ExtractedIcons),
+    ToggleStartupApp(usize, bool),
+    StartupAppOpenFolder(String),
 
-    // Health Page
+    // Health & Deep Junk Cleaner Page
     RefreshHealth(bool),
+    #[allow(dead_code)]
     CleanTemp,
     TempCleaned(Result<f64, String>),
+    ToggleJunkCategory(JunkCategory, bool),
+    ScanJunk,
+    JunkScanned(JunkScanReport),
+    CleanSelectedJunk,
+    JunkCleaned(JunkCleanReport),
     BatteryChanged(BatteryField),
     ApplyBatteryThreshold,
     BatteryThresholdApplied(bool, u8, u8, Result<String, String>),
@@ -619,13 +799,68 @@ pub enum Message {
     ToggleScreenTime(bool),
     RefreshActivity,
     ResetScreenTime,
+    #[allow(dead_code)]
     GeminiKeyChanged(String),
+    #[allow(dead_code)]
     SaveGeminiKey,
+    #[allow(dead_code)]
     RequestAiAdvice,
     AiAdviceLoaded(Result<AiPresetRecommendation, String>),
+    #[allow(dead_code)]
     ApplyAiAdvice,
 
+    // Task Manager Page
+    CursorMoved(iced::Point),
+    WindowResized(iced::Size),
+    TaskManagerSelectTab(TaskManagerTab),
+    TaskManagerSearch(String),
+    StartupAppsSearch(String),
+    TaskManagerSort(TaskSortColumn),
+    TaskManagerSelectGroup(String),
+    TaskManagerSelectPid(String, u32),
+    TaskManagerToggleExpand(String),
+    TaskManagerOpenContextMenu {
+        exe_key: String,
+        pid: Option<u32>,
+    },
+    TaskManagerCloseContextMenu,
+    TaskManagerEndTask,
+    TaskManagerToggleEfficiency,
+    TaskManagerGoToFile,
+    TaskManagerCopyPid,
+    TaskManagerSnapshotLoaded(ProcessSnapshot, ExtractedIcons),
+
+    // Storage Analyzer Page (WizTree-style 3-pane)
+    StorageSelectDrive(String),
+    StorageScanPath(String),
+    StorageScanFinished(StorageScanResult),
+    StorageToggleExpand(String),
+    StorageSelectItem {
+        path: String,
+        is_dir: bool,
+    },
+    StorageOpenContextMenu {
+        path: String,
+        name: String,
+        is_dir: bool,
+        bytes: u64,
+    },
+    StorageCloseContextMenu,
+    StorageRequestDeleteConfirm,
+    StorageCancelDelete,
+    StorageConfirmDelete,
+    StorageCopyPath(String),
+    StorageSetViewMode(StorageViewMode),
+    StorageSearchFiles(String),
+    StorageFilterByExt(String),
+    StorageToggleTreemap,
+    StorageOpenInExplorer {
+        path: String,
+        is_dir: bool,
+    },
+
     // Spotlight Tour
+    #[allow(dead_code)]
     StartTour(usize),
     PrevTourStep,
     NextTourStep,

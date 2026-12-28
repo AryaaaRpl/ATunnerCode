@@ -63,7 +63,7 @@ impl TrayController {
         let tray_icon = match load_tray_icon() {
             Ok(ic) => match TrayIconBuilder::new()
                 .with_menu(Box::new(menu))
-                .with_tooltip("ATunnerCode — Hardware & RAM Optimizer")
+                .with_tooltip("ATunnerCode")
                 .with_icon(ic)
                 .build()
             {
@@ -134,15 +134,8 @@ impl TrayController {
     }
 }
 
-fn load_tray_icon() -> Result<Icon, String> {
-    #[cfg(windows)]
-    {
-        if let Ok(ic) = Icon::from_resource(1, Some((32, 32))) {
-            return Ok(ic);
-        }
-    }
-
-    // Fallback: procedural 32x32 RGBA ATunnerCode badge (Clean Slate + blue/red ring + red dot).
+/// Generates a crisp 32x32 RGBA ATunnerCode gauge logo (shared by titlebar, taskbar & tray).
+pub fn app_icon_rgba() -> (Vec<u8>, u32, u32) {
     let size: u32 = 32;
     let mut rgba = vec![0u8; (size * size * 4) as usize];
     let center = (size as f32 - 1.0) / 2.0;
@@ -154,27 +147,60 @@ fn load_tray_icon() -> Result<Icon, String> {
             let dist = (dx * dx + dy * dy).sqrt();
             let idx = ((y * size + x) * 4) as usize;
 
-            let (r, g, b, a) = if dist <= 4.2 {
-                // Center red TrackPoint dot
-                (0xE2, 0x23, 0x1A, 0xFF)
-            } else if (8.5..=11.5).contains(&dist) {
-                if dx > 2.0 && dy > -6.0 {
-                    (0xE2, 0x23, 0x1A, 0xFF)
-                } else {
-                    (0x00, 0x91, 0xFF, 0xFF)
-                }
-            } else if dist <= 15.0 {
-                (0x19, 0x20, 0x2B, 0xFF)
+            // Rounded-square dark badge
+            let half = 14.8_f32;
+            let corner = 7.5_f32;
+            let qx = (dx.abs() - (half - corner)).max(0.0);
+            let qy = (dy.abs() - (half - corner)).max(0.0);
+            let box_sdf = (qx * qx + qy * qy).sqrt() - corner;
+
+            if box_sdf > 0.75 {
+                continue;
+            }
+            let edge_alpha = ((0.75 - box_sdf) / 1.25).clamp(0.0, 1.0);
+
+            let (mut r, mut g, mut b) = if box_sdf > -1.0 {
+                (0x2E_u8, 0x34_u8, 0x40_u8)
             } else {
-                (0, 0, 0, 0)
+                (0x14_u8, 0x17_u8, 0x1D_u8)
             };
+
+            // Perfectly centered circular gauge ring + red center dot matching BRAND_LOGO_SVG
+            if dist <= 3.8 {
+                (r, g, b) = (0xE2, 0x23, 0x1A);
+            } else if (8.2..=11.0).contains(&dist) {
+                // Angle in degrees [0, 360) clockwise from +X (right)
+                let deg = dy.atan2(dx).to_degrees().rem_euclid(360.0);
+                // Bottom opening: (45° .. 135°), upper-right gap: (330° .. 345°)
+                let in_bottom_open = deg > 48.0 && deg < 132.0;
+                let in_top_gap = deg > 330.0 && deg < 345.0;
+                if !in_bottom_open && !in_top_gap {
+                    if deg >= 345.0 || deg <= 48.0 {
+                        (r, g, b) = (0xE2, 0x23, 0x1A);
+                    } else {
+                        (r, g, b) = (0x00, 0x91, 0xFF);
+                    }
+                }
+            }
 
             rgba[idx] = r;
             rgba[idx + 1] = g;
             rgba[idx + 2] = b;
-            rgba[idx + 3] = a;
+            rgba[idx + 3] = (edge_alpha * 255.0).round() as u8;
         }
     }
 
-    Icon::from_rgba(rgba, size, size).map_err(|e| format!("{e}"))
+    (rgba, size, size)
+}
+
+fn load_tray_icon() -> Result<Icon, String> {
+    #[cfg(windows)]
+    {
+        if let Ok(ic) = Icon::from_resource(1, Some((32, 32))) {
+            return Ok(ic);
+        }
+    }
+
+    let (rgba, w, h) = app_icon_rgba();
+    Icon::from_rgba(rgba, w, h).map_err(|e| format!("{e}"))
 }
